@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from ..ids import next_id
 from ..models.models import Project, Quote, QuoteStatus, Ticket, Invoice, User
 from ..security import get_current_user
 from .. import config
@@ -19,39 +20,11 @@ def _require_enabled():
 
 
 def _make_project_id(db: Session) -> str:
-    year = datetime.now(timezone.utc).year
-    prefix = f"PRJ-{year}-"
-    last = (
-        db.query(Project)
-        .filter(Project.id.like(f"{prefix}%"))
-        .order_by(Project.id.desc())
-        .first()
-    )
-    n = 1
-    if last:
-        try:
-            n = int(last.id.replace(prefix, "")) + 1
-        except ValueError:
-            pass
-    return f"{prefix}{n:05d}"
+    return next_id(db, Project, "PRJ")
 
 
 def _make_quote_id(db: Session) -> str:
-    year = datetime.now(timezone.utc).year
-    prefix = f"QUO-{year}-"
-    last = (
-        db.query(Quote)
-        .filter(Quote.id.like(f"{prefix}%"))
-        .order_by(Quote.id.desc())
-        .first()
-    )
-    n = 1
-    if last:
-        try:
-            n = int(last.id.replace(prefix, "")) + 1
-        except ValueError:
-            pass
-    return f"{prefix}{n:05d}"
+    return next_id(db, Quote, "QUO")
 
 
 class ProjectIn(BaseModel):

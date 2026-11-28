@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from ..ids import next_id
 from ..models.models import Invoice, InvoiceLine, InvoicePayment, InvoiceStatus, User, Ticket, TicketStatus, ACTIVE_INVOICE_STATUSES
 from ..security import get_current_user, require_admin
 from .. import email as mail
@@ -124,21 +125,7 @@ class InvoicesPage(BaseModel):
 # ─── Helpers ─────────────────────────────────────────────────────────────────
 
 def _make_invoice_id(db: Session) -> str:
-    year = datetime.now(timezone.utc).year
-    prefix = f"INV-{year}-"
-    last = (
-        db.query(Invoice)
-        .filter(Invoice.id.like(f"{prefix}%"))
-        .order_by(Invoice.id.desc())
-        .first()
-    )
-    n = 1
-    if last:
-        try:
-            n = int(last.id.replace(prefix, "")) + 1
-        except ValueError:
-            pass
-    return f"{prefix}{n:05d}"
+    return next_id(db, Invoice, "INV")
 
 
 def _compute_totals(lines: list[InvoiceLineIn], tax_rate: float):

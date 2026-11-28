@@ -1,9 +1,24 @@
-"""Background task: fire recurring tickets when next_run is due."""
+"""Background tasks: recurring tickets/invoices, SLA escalation, scheduled backups.
+
+Every loop wakes on an interval and runs its job via `_run_job`, which (a) moves the blocking
+database / SMTP / pg_dump work off the event loop onto a thread, and (b) takes a cluster-wide
+advisory lock (see joblock.py) so that with several gunicorn workers only one runs a job at a time.
+"""
 import asyncio
 import logging
 from datetime import datetime, timezone, timedelta
 
+from .joblock import run_locked
+
 logger = logging.getLogger(__name__)
+
+BACKUP_CHECK_SECONDS = 900          # how often the backup loop checks whether a backup is due
+BACKUP_RETRY_MINUTES = 30           # after a failed attempt, wait at least this long before retrying
+
+
+async def _run_job(name: str, fn) -> bool:
+    """Run `fn` in a worker thread, once per cluster. Returns whether this process ran it."""
+    return await asyncio.to_thread(run_locked, name, fn)
 
 
 def next_run_after(interval: str, from_dt: datetime) -> datetime:
@@ -35,7 +50,7 @@ async def recurring_ticket_loop():
     while True:
         await asyncio.sleep(300)
         try:
-            _fire_due_recurring()
+            await _run_job("recurring_tickets", _fire_due_recurring)
         except Exception:
             logger.exception("Error in recurring ticket loop")
 
@@ -95,7 +110,7 @@ async def recurring_invoice_loop():
     while True:
         await asyncio.sleep(300)
         try:
-            _fire_due_recurring_invoices()
+            await _run_job("recurring_invoices", _fire_due_recurring_invoices)
         except Exception:
             logger.exception("Error in recurring invoice loop")
 
@@ -169,25 +184,47 @@ async def sla_escalation_loop():
     while True:
         await asyncio.sleep(300)
         try:
-            _check_sla_breaches()
+            await _run_job("sla_escalation", _check_sla_breaches)
         except Exception:
             logger.exception("Error in SLA escalation loop")
 
 
 async def backup_loop():
-    """Run on an interval read from config.BACKUP_INTERVAL_HOURS (unlike every
-    other loop in this module, which hardcodes 300s). Skips the run entirely
-    when the NAS isn't configured, rather than failing loudly every cycle."""
+    """Wake every BACKUP_CHECK_SECONDS and back up if one is *due*: no successful backup (scheduled
+    or manual) within config.BACKUP_INTERVAL_HOURS, and no attempt in the last BACKUP_RETRY_MINUTES.
+
+    "Due" is read from the BackupRun history rather than from an in-process timer, so a worker
+    restart no longer pushes the next backup out by a full interval, and several workers can't each
+    take their own backup. Skips the run entirely when the NAS isn't configured, rather than
+    failing loudly every cycle."""
     from . import config
 
     while True:
-        await asyncio.sleep(config.BACKUP_INTERVAL_HOURS * 3600)
+        await asyncio.sleep(BACKUP_CHECK_SECONDS)
         if not (config.BACKUP_NAS_HOST and config.BACKUP_NAS_SHARE):
             continue
         try:
-            _run_scheduled_backup()
+            await _run_job("scheduled_backup", _run_scheduled_backup)
         except Exception:
             logger.exception("Error in backup loop")
+
+
+def _backup_due(db, now: datetime) -> bool:
+    from sqlalchemy import func
+    from . import config
+    from .models.models import BackupRun
+
+    def _aware(dt):
+        return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+    last_success = _aware(db.query(func.max(BackupRun.started_at)).filter(BackupRun.status == "success").scalar())
+    last_attempt = _aware(db.query(func.max(BackupRun.started_at)).scalar())
+    interval = timedelta(hours=config.BACKUP_INTERVAL_HOURS)
+    if last_success is not None and now - last_success < interval:
+        return False
+    if last_attempt is not None and now - last_attempt < min(interval, timedelta(minutes=BACKUP_RETRY_MINUTES)):
+        return False  # tried recently (still running, or just failed) — don't hammer the NAS
+    return True
 
 
 def _run_scheduled_backup():
@@ -196,6 +233,8 @@ def _run_scheduled_backup():
     from .models.models import BackupRun
 
     with SessionLocal() as db:
+        if not _backup_due(db, datetime.now(timezone.utc)):
+            return
         run = BackupRun(status="running", triggered_by="schedule")
         db.add(run)
         db.commit()

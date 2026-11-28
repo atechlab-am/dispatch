@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from ..ids import next_id
 from ..models.models import (
     Quote, QuoteLine, QuoteLineType, QuoteStatus, Invoice, InvoiceLine, InvoiceStatus, User,
     Ticket, HourLog, TicketType, TicketStatus, TicketPriority, ClientType, TravelFee, ACTIVE_QUOTE_STATUSES,
@@ -123,21 +124,7 @@ def _require_quotes_enabled():
 
 
 def _make_quote_id(db: Session) -> str:
-    year = datetime.now(timezone.utc).year
-    prefix = f"QUO-{year}-"
-    last = (
-        db.query(Quote)
-        .filter(Quote.id.like(f"{prefix}%"))
-        .order_by(Quote.id.desc())
-        .first()
-    )
-    n = 1
-    if last:
-        try:
-            n = int(last.id.replace(prefix, "")) + 1
-        except ValueError:
-            pass
-    return f"{prefix}{n:05d}"
+    return next_id(db, Quote, "QUO")
 
 
 def _compute_totals(lines: list[QuoteLineIn], tax_rate: float):
@@ -269,21 +256,7 @@ def delete_quote(quote_id: str, db: Session = Depends(get_db), _: User = Depends
 
 
 def _make_ticket_id(db: Session) -> str:
-    year = datetime.now(timezone.utc).year
-    prefix = f"TKT-{year}-"
-    last = (
-        db.query(Ticket)
-        .filter(Ticket.id.like(f"{prefix}%"))
-        .order_by(Ticket.id.desc())
-        .first()
-    )
-    n = 1
-    if last:
-        try:
-            n = int(last.id.replace(prefix, "")) + 1
-        except ValueError:
-            pass
-    return f"{prefix}{n:05d}"
+    return next_id(db, Ticket, "TKT")
 
 
 def _auto_create_ticket_from_quote(db: Session, q: Quote, current_user: User):
@@ -354,21 +327,7 @@ def update_quote_status(
 
 
 def _make_invoice_id(db: Session) -> str:
-    year = datetime.now(timezone.utc).year
-    prefix = f"INV-{year}-"
-    last = (
-        db.query(Invoice)
-        .filter(Invoice.id.like(f"{prefix}%"))
-        .order_by(Invoice.id.desc())
-        .first()
-    )
-    n = 1
-    if last:
-        try:
-            n = int(last.id.replace(prefix, "")) + 1
-        except ValueError:
-            pass
-    return f"{prefix}{n:05d}"
+    return next_id(db, Invoice, "INV")
 
 
 @router.post("/{quote_id}/convert", status_code=status.HTTP_201_CREATED)

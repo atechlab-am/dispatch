@@ -695,6 +695,15 @@ class Material(Base):
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
 
+class IdCounter(Base):
+    """Per-(type, year) counter behind app/ids.py — e.g. key "TKT-2026". Claimed with an atomic
+    UPDATE … RETURNING so concurrent requests can never be handed the same document number."""
+    __tablename__ = "id_counters"
+
+    key = Column(String(32), primary_key=True)
+    value = Column(Integer, nullable=False, default=0)
+
+
 class BackupRun(Base):
     """History of backup attempts (scheduled or manually triggered), so the
     Settings UI can show recent status without re-listing the NAS share."""

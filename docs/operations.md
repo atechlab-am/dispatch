@@ -46,6 +46,14 @@ a client could pick its own IP. Outside compose the default is `0` (ignore `X-Fo
 `docker compose ps` shows `healthy`/`unhealthy`/`starting` per service — check this first when
 something won't come up.
 
+## Background jobs
+
+The backend runs recurring tickets, recurring invoices, SLA-breach notifications and scheduled backups
+in the background. With more than one worker (`WEB_CONCURRENCY`, default 2) only one worker runs a given
+job at a time (a PostgreSQL advisory lock), so nothing is created or sent twice. Scheduled backups
+run when there's been no successful backup in the last `BACKUP_INTERVAL_HOURS` (checked every 15
+minutes, so a restart doesn't delay them; a failure is retried after 30 minutes).
+
 ## Logs
 
 ```bash

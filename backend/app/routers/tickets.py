@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .. import config
 from ..database import get_db
+from ..ids import next_id
 from ..models.models import User, Ticket, ServiceLine, HourLog, TicketMaterial, TicketStatus, ACTIVE_TICKET_STATUSES
 from ..schemas import TicketIn, TicketOut, TicketsPage, TicketListItem
 from ..security import get_current_user, require_admin
@@ -103,22 +104,7 @@ TRAVEL_FEES = {
 
 
 def _make_ticket_id(db: Session) -> str:
-    year = datetime.now(timezone.utc).year
-    prefix = f"TKT-{year}-"
-    last = (
-        db.query(Ticket)
-        .filter(Ticket.id.like(f"{prefix}%"))
-        .order_by(Ticket.id.desc())
-        .first()
-    )
-    if last:
-        try:
-            n = int(last.id.replace(prefix, "")) + 1
-        except ValueError:
-            n = 1
-    else:
-        n = 1
-    return f"{prefix}{n:05d}"
+    return next_id(db, Ticket, "TKT")
 
 
 def _apply_service_lines(ticket: Ticket, lines: list, db: Session):

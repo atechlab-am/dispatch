@@ -1,5 +1,38 @@
 # Changelog
 
+## [1.60.0] — 2026-11-28
+
+### Fixed — duplicate ticket / invoice numbers
+- Ticket (`TKT-`), invoice (`INV-`), quote (`QUO-`) and project (`PRJ-`) numbers were "highest
+  existing + 1", so two concurrent requests — or a request and a recurring-job run — could pick the
+  same number and one would fail on the primary key; an inbound email that hit it was silently lost.
+  It also re-issued a number after the newest record was deleted. Numbers now come from per-type,
+  per-year counters (`id_counters`, new `app/ids.py`) claimed with one atomic
+  `UPDATE … RETURNING`: concurrent callers queue on the row lock, the increment rolls back with a
+  failed request (no gaps), numbers are never reused, and a counter is seeded from the highest ID
+  already in the table the first time it's used, so existing data needs no conversion. The eight
+  copy-pasted generators in `tickets.py`, `invoices.py`, `quotes.py` and `projects.py` are now
+  one-liners. Migration `0050` creates the table. Checked on PostgreSQL with 40 simultaneous ticket
+  creates: 40 distinct, contiguous IDs.
+
+### Fixed — background jobs running once per gunicorn worker
+- Each worker started every loop, so with the default 2 workers a due recurring ticket/invoice, an
+  SLA-breach notification or a scheduled backup could be handled twice. Jobs now take a PostgreSQL
+  session-level advisory lock (`app/joblock.py`) and a worker that can't get it skips that tick; the
+  lock disappears if the process dies. (SQLite — tests and local dev — has one process and always
+  runs.) Verified against a real PostgreSQL: a second holder is refused, other jobs aren't blocked,
+  and the lock is available again after release.
+- The blocking work (database, SMTP, `pg_dump` to the NAS) now runs on a worker thread instead of the
+  event loop, so a long backup no longer stalls every request on that worker.
+- Scheduled backups are driven by the backup history, not an in-process timer: the loop checks every
+  15 minutes and backs up when there's been no successful backup (scheduled or manual) within
+  `BACKUP_INTERVAL_HOURS`; a failed attempt is retried after 30 minutes instead of waiting a full
+  interval. A restart no longer pushes the next backup a whole interval out, and a fresh install with
+  the NAS configured gets its first backup within ~15 minutes.
+
+### Added
+- `backend/tests/test_ids.py` (8) and `backend/tests/test_job_lock.py` (14).
+
 ## [1.59.0] — 2026-11-27
 
 ### Security — rate limiting (behind a proxy)
