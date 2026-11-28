@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.66.0] — 2026-11-28
+
+### Changed — dependencies (#23)
+- Dropped unmaintained `passlib`; passwords and 2FA backup codes are hashed with `bcrypt` directly. Existing
+  hashes are plain `$2b$` bcrypt and verify unchanged. Input is truncated to bcrypt's 72 bytes explicitly
+  (what passlib did), so long passwords keep working on bcrypt 5; a malformed stored hash is now a failed
+  login rather than a 500.
+- Bumped `bcrypt` 4.3.0 → 5.0.0, `uvicorn` 0.32.1 → 0.55.0, `alembic` 1.14.1 → 1.20.1, `psycopg2-binary`
+  2.9.10 → 2.9.13. Verified on the full Docker stack (migrations, first-run setup, login).
+- Confirmed `httpx2` and `pytest` pins are real published versions.
+- Deferred: `gunicorn` 27 and SQLAlchemy 2.1 are major jumps.
+
 ## [1.65.0] — 2026-11-28
 
 ### Changed — database performance (#22, part)

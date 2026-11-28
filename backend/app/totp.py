@@ -19,13 +19,11 @@ import time
 import pyotp
 import qrcode
 from cryptography.fernet import Fernet, InvalidToken
-from passlib.context import CryptContext
 
 from . import config
+from .security import hash_password, verify_password
 
 logger = logging.getLogger(__name__)
-
-_pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 BACKUP_CODE_COUNT = 10
 _ENC_PREFIX = "enc1:"
@@ -99,7 +97,7 @@ def verify_code(secret: str | None, code: str) -> bool:
 def generate_backup_codes() -> tuple[list[str], str]:
     """Return (plaintext codes to show the user once, JSON of their bcrypt hashes to store)."""
     codes = [secrets.token_hex(4) for _ in range(BACKUP_CODE_COUNT)]
-    hashed = [_pwd_context.hash(c) for c in codes]
+    hashed = [hash_password(c) for c in codes]
     return codes, json.dumps(hashed)
 
 
@@ -109,7 +107,7 @@ def consume_backup_code(stored_json: str, code: str) -> str | None:
         return None
     hashes = json.loads(stored_json)
     for h in hashes:
-        if _pwd_context.verify(code, h):
+        if verify_password(code, h):
             remaining = [x for x in hashes if x != h]
             return json.dumps(remaining)
     return None

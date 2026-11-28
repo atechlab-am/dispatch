@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import jwt
 from jwt import PyJWTError as JWTError
-from passlib.context import CryptContext
+import bcrypt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
@@ -12,16 +12,24 @@ from .config import SECRET_KEY, ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES, REFRESH_
 from .database import get_db
 from .models.models import User, RefreshToken, ClientPortalUser, PortalRefreshToken
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 bearer_scheme = HTTPBearer()
 
 
+def _pw_bytes(plain: str) -> bytes:
+    # bcrypt only uses the first 72 bytes. Truncating explicitly keeps every hash made by the
+    # previous passlib-based code verifiable and avoids the error newer bcrypt raises past 72.
+    return plain.encode("utf-8")[:72]
+
+
 def hash_password(plain: str) -> str:
-    return pwd_context.hash(plain)
+    return bcrypt.hashpw(_pw_bytes(plain), bcrypt.gensalt()).decode("ascii")
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return pwd_context.verify(plain, hashed)
+    try:
+        return bcrypt.checkpw(_pw_bytes(plain), (hashed or "").encode("utf-8"))
+    except ValueError:   # malformed / non-bcrypt hash: treat as a failed login, not a 500
+        return False
 
 
 def hash_token(raw: str) -> str:
