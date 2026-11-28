@@ -1,8 +1,21 @@
 # Changelog
 
-## Unreleased
+## [1.52.1] — 2026-11-27
+
+### Security
+- `backend/app/backup.py`, `backend/app/routers/backups.py` — restore filename is now validated
+  against `dispatch-backup-YYYYMMDD-HHMMSS.tar.gz` (`is_valid_backup_filename`). `POST
+  /api/backups/restore` returns 400 for anything else, and `download_backup` raises `ValueError`
+  as a second check, so a crafted name can no longer reach other SMB or local paths (path traversal).
+- Money and destructive operations are now admin-only (technicians get 403): delete invoice,
+  record payment, delete payment, `POST /api/invoices/tickets/mark-paid`, delete ticket, and
+  `GET /api/leads/export`.
 
 ### Fixed
+- `docker-compose.yml` — backend service now passes through `FEATURE_*`, `STRIPE_*`, `PORTAL_URL`,
+  `INBOUND_EMAIL_SECRET`, and `SUITE_*_URL`. Previously these were documented in `.env.example`
+  but never reached the container, so setting them in `.env` had no effect under Docker. Defaults
+  match `backend/app/config.py`.
 - `backend/app/email.py` — escape user-supplied ticket title, comment body, and author name
   before interpolating into staff/client notification emails (`notify_ticket_created`,
   `notify_ticket_updated`, `notify_comment_added`), preventing HTML/script injection via

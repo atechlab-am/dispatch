@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models.models import Invoice, InvoiceLine, InvoicePayment, InvoiceStatus, User, Ticket, TicketStatus, ACTIVE_INVOICE_STATUSES
-from ..security import get_current_user
+from ..security import get_current_user, require_admin
 from .. import email as mail
 from ..audit import write_audit
 from ..notifications import create_notification
@@ -355,7 +355,7 @@ def update_invoice(
 
 
 @router.delete("/{invoice_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_invoice(invoice_id: str, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def delete_invoice(invoice_id: str, db: Session = Depends(get_db), _: User = Depends(require_admin)):
     from ..models.models import invoice_tickets
     inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
     if not inv:
@@ -554,7 +554,7 @@ class MarkPaidIn(BaseModel):
 def mark_tickets_paid(
     body: MarkPaidIn,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    _: User = Depends(require_admin),
 ):
     """Bulk-mark tickets as paid and close them (paid work is fully done)."""
     db.query(Ticket).filter(Ticket.id.in_(body.ticket_ids)).update(
@@ -578,7 +578,7 @@ def record_payment(
     invoice_id: str,
     body: PaymentIn,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin),
 ):
     inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
     if not inv:
@@ -601,7 +601,7 @@ def record_payment(
 
 
 @router.delete("/payments/{payment_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_payment(payment_id: int, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def delete_payment(payment_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
     p = db.query(InvoicePayment).filter(InvoicePayment.id == payment_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Payment not found")

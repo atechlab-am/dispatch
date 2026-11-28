@@ -14,7 +14,7 @@ from ..models.models import (
     Client, Lead, LeadActivity, LeadActivityType, LeadPriority, LeadSource, LeadStage,
     OutreachChannel, User,
 )
-from ..security import get_current_user
+from ..security import get_current_user, require_admin
 from .. import config
 
 MAX_IMPORT_SIZE = 2 * 1024 * 1024  # 2 MB
@@ -420,7 +420,7 @@ def download_sample_csv(_: User = Depends(get_current_user)):
 
 
 @router.get("/export")
-def export_leads_csv(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+def export_leads_csv(db: Session = Depends(get_db), _: User = Depends(require_admin)):
     _require_enabled()
     buf = io.StringIO()
     writer = csv.writer(buf)

@@ -233,3 +233,37 @@ def test_nas_username_plain_when_no_domain(monkeypatch):
     monkeypatch.setattr(config, "BACKUP_NAS_USERNAME", "svc-backup")
     monkeypatch.setattr(config, "BACKUP_NAS_DOMAIN", "")
     assert backup_module._nas_username() == "svc-backup"
+
+
+# ─── Restore filename validation ─────────────────────────────────────────────
+
+@pytest.mark.parametrize("bad", [
+    "../../etc/passwd",
+    "..\\..\\secret.tar.gz",
+    "sub/dispatch-backup-20260101-000000.tar.gz",
+    "dispatch-backup-20260101-000000.tar.gz/../x",
+    "dispatch-backup-20260101-000000.tar.gz\n",
+    "x.tar.gz",
+    "",
+])
+def test_restore_rejects_invalid_filename(client, admin_headers, monkeypatch, bad):
+    called = {}
+    monkeypatch.setattr("app.routers.backups.backup_module.restore_backup", lambda filename: called.update(filename=filename))
+    r = client.post(
+        "/api/backups/restore",
+        json={"filename": bad, "password": "adminpass"},
+        headers=admin_headers,
+    )
+    assert r.status_code == 400
+    assert "filename" not in called
+
+
+def test_download_backup_rejects_traversal(tmp_path):
+    with pytest.raises(ValueError):
+        backup_module.download_backup("../../etc/passwd", tmp_path)
+
+
+def test_is_valid_backup_filename():
+    assert backup_module.is_valid_backup_filename("dispatch-backup-20260101-000000.tar.gz")
+    assert not backup_module.is_valid_backup_filename("dispatch-backup-2026-000000.tar.gz")
+    assert not backup_module.is_valid_backup_filename(None)

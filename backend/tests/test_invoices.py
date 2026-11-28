@@ -556,3 +556,32 @@ def test_unbilled_tickets_for_client_by_name(client, admin_headers):
     r = client.get("/api/invoices/unbilled-tickets", params={"client_name": "Nameonly Corp"}, headers=admin_headers)
     assert r.status_code == 200
     assert any(t["title"] == "Nameonly work" for t in r.json())
+
+
+# ─── Admin-only money operations ──────────────────────────────────────────────
+
+def test_technician_cannot_delete_invoice(client, admin_headers, tech_headers):
+    iid = client.post("/api/invoices", json=INVOICE_BASE, headers=admin_headers).json()["id"]
+    r = client.delete(f"/api/invoices/{iid}", headers=tech_headers)
+    assert r.status_code == 403
+    assert client.get(f"/api/invoices/{iid}", headers=admin_headers).status_code == 200
+
+
+def test_technician_cannot_record_payment(client, admin_headers, tech_headers, invoice_id):
+    r = client.post(f"/api/invoices/{invoice_id}/payments", json={
+        "amount": 10.00, "method": "Cash", "payment_date": "2026-06-10",
+    }, headers=tech_headers)
+    assert r.status_code == 403
+
+
+def test_technician_cannot_delete_payment(client, admin_headers, tech_headers, invoice_id):
+    pid = client.post(f"/api/invoices/{invoice_id}/payments", json={
+        "amount": 10.00, "method": "Cash", "payment_date": "2026-06-10",
+    }, headers=admin_headers).json()["id"]
+    r = client.delete(f"/api/invoices/payments/{pid}", headers=tech_headers)
+    assert r.status_code == 403
+
+
+def test_technician_cannot_mark_tickets_paid(client, tech_headers):
+    r = client.post("/api/invoices/tickets/mark-paid", json={"ticket_ids": []}, headers=tech_headers)
+    assert r.status_code == 403

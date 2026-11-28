@@ -117,6 +117,9 @@ def restore_from_backup(
     if not verify_password(body.password, current_user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password")
 
+    if not backup_module.is_valid_backup_filename(body.filename):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid backup filename")
+
     backup_module.restore_backup(body.filename)
 
     def _exit_soon():

@@ -268,3 +268,10 @@ def test_ticket_work_location_and_needs_scheduling_roundtrip(client, admin_heade
     r3 = client.put(f"/api/tickets/{tid}", json=updated, headers=admin_headers)
     assert r3.status_code == 200
     assert r3.json()["needs_scheduling"] is True
+
+
+def test_technician_cannot_delete_ticket(client, admin_headers, tech_headers):
+    tid = client.post("/api/tickets", json=TICKET_BASE, headers=admin_headers).json()["id"]
+    r = client.delete(f"/api/tickets/{tid}", headers=tech_headers)
+    assert r.status_code == 403
+    assert client.get(f"/api/tickets/{tid}", headers=admin_headers).status_code == 200

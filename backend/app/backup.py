@@ -15,6 +15,7 @@ Every NAS-touching function is a thin wrapper so tests can mock subprocess
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -33,6 +34,13 @@ logger = logging.getLogger(__name__)
 
 FILENAME_PREFIX = "dispatch-backup-"
 FILENAME_SUFFIX = ".tar.gz"
+_FILENAME_RE = re.compile(r"dispatch-backup-\d{8}-\d{6}\.tar\.gz")
+
+
+def is_valid_backup_filename(filename: str) -> bool:
+    """Only names this module generates. Rejects path separators/traversal before the
+    name is joined into an SMB path or a local temp path."""
+    return bool(_FILENAME_RE.fullmatch(filename or ""))
 
 
 @dataclass
@@ -235,6 +243,8 @@ def list_backups() -> list[BackupInfo]:
 
 def download_backup(filename: str, dest_dir: Path) -> Path:
     """Pulls one archive down from the NAS into dest_dir, returns its local path."""
+    if not is_valid_backup_filename(filename):
+        raise ValueError(f"Invalid backup filename: {filename!r}")
     _register_session()
     local_path = dest_dir / filename
     with smbclient.open_file(_nas_path(filename), mode="rb") as src, open(local_path, "wb") as dst:

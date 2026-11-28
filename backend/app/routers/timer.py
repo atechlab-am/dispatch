@@ -3,6 +3,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import config
@@ -66,7 +67,11 @@ def start_timer(
         is_running=True,
     )
     db.add(log)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A timer is already running on this ticket")
     db.refresh(log)
     return log
 
@@ -80,23 +85,24 @@ def stop_timer(
     if not config.FEATURE_TIMER:
         raise HTTPException(status_code=503, detail="This feature is disabled")
     _get_ticket_or_404(ticket_id, db)
-    log = db.query(HourLog).filter(HourLog.ticket_id == ticket_id, HourLog.is_running == True).first()
-    if not log:
+    logs = db.query(HourLog).filter(HourLog.ticket_id == ticket_id, HourLog.is_running == True).all()
+    if not logs:
         raise HTTPException(status_code=404, detail="No running timer on this ticket")
 
     now = datetime.now(timezone.utc)
-    started_at = log.started_at.replace(tzinfo=timezone.utc) if log.started_at.tzinfo is None else log.started_at
-    elapsed_seconds = (now - started_at).total_seconds()
-    elapsed_hours = elapsed_seconds / 3600
-    log.ended_at = now
-    # hours is Numeric(6,2), so anything under ~36s rounds to 0.00 — bill any
-    # nonzero timer run at least the smallest representable unit instead of
-    # silently logging a free $0.00 line item.
-    log.hours = max(round(elapsed_hours, 2), 0.01) if elapsed_seconds > 0 else 0
-    log.is_running = False
+    for log in logs:
+        started_at = log.started_at.replace(tzinfo=timezone.utc) if log.started_at.tzinfo is None else log.started_at
+        elapsed_seconds = (now - started_at).total_seconds()
+        elapsed_hours = elapsed_seconds / 3600
+        log.ended_at = now
+        # hours is Numeric(6,2), so anything under ~36s rounds to 0.00 — bill any
+        # nonzero timer run at least the smallest representable unit instead of
+        # silently logging a free $0.00 line item.
+        log.hours = max(round(elapsed_hours, 2), 0.01) if elapsed_seconds > 0 else 0
+        log.is_running = False
     db.commit()
-    db.refresh(log)
-    return log
+    db.refresh(logs[0])
+    return logs[0]
 
 
 @router.get("/active", response_model=Optional[TimerOut])

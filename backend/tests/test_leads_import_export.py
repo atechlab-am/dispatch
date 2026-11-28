@@ -202,3 +202,8 @@ def test_export_then_reimport_preserves_lost_reason(client, admin_headers):
     lead = client.get(f"/api/leads/{lead_id}", headers=admin_headers).json()
     assert lead["stage"] == "lost"
     assert lead["lost_reason"] == "Went with a competitor"
+
+
+def test_technician_cannot_export_leads(client, tech_headers):
+    r = client.get("/api/leads/export", headers=tech_headers)
+    assert r.status_code == 403
