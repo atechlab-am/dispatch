@@ -75,7 +75,7 @@ function fmt(n) { return Number(n || 0).toFixed(2); }
 function fmtDate(d) { return d ? new Date(d + "T00:00:00").toLocaleDateString() : "—"; }
 
 // ─── Payment tracking panel ───────────────────────────────────────────────────
-function PaymentsPanel({ invoice, showToast, onRefresh }) {
+function PaymentsPanel({ invoice, showToast, onRefresh, isAdmin = false }) {
   const [payments, setPayments]   = useState([]);
   const [loading, setLoading]     = useState(true);
   const [showForm, setShowForm]   = useState(false);
@@ -124,7 +124,7 @@ function PaymentsPanel({ invoice, showToast, onRefresh }) {
     <div style={{ background: "#fff", border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-lg)", padding: "18px 20px", marginTop: 20 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
         <div style={{ fontSize: 12, fontWeight: 700, color: brand.blue, textTransform: "uppercase", letterSpacing: "0.5px" }}>Payments</div>
-        {!showForm && invoice.status !== "Void" && (
+        {isAdmin && !showForm && invoice.status !== "Void" && (
           <Btn small variant="success" onClick={() => setShowForm(true)}>+ Record Payment</Btn>
         )}
       </div>
@@ -197,7 +197,9 @@ function PaymentsPanel({ invoice, showToast, onRefresh }) {
                 <td style={{ padding: "7px 10px", borderBottom: `1px solid ${brand.border}`, textAlign: "right", fontWeight: 700, color: brand.success }}>${fmt(p.amount)}</td>
                 <td style={{ padding: "7px 10px", borderBottom: `1px solid ${brand.border}`, color: brand.muted }}>{p.note || ""}</td>
                 <td style={{ padding: "7px 10px", borderBottom: `1px solid ${brand.border}`, textAlign: "right" }}>
-                  <button onClick={() => handleDelete(p.id)} style={{ background: "none", border: "none", color: brand.danger, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>Remove</button>
+                  {isAdmin && (
+                    <button onClick={() => handleDelete(p.id)} style={{ background: "none", border: "none", color: brand.danger, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>Remove</button>
+                  )}
                 </td>
               </tr>
             ))}
@@ -251,7 +253,7 @@ function SendEmailModal({ invoice, showToast, onClose }) {
 }
 
 // ─── Ticket picker panel ─────────────────────────────────────────────────────
-function TicketPickerPanel({ invoice, showToast, onInvoiceUpdated }) {
+function TicketPickerPanel({ invoice, showToast, onInvoiceUpdated, isAdmin = false }) {
   const [unbilled, setUnbilled]   = useState(null);   // null = loading
   const [selected, setSelected]   = useState(new Set());
   const [adding, setAdding]       = useState(false);
@@ -352,9 +354,11 @@ function TicketPickerPanel({ invoice, showToast, onInvoiceUpdated }) {
               })}
             </tbody>
           </table>
-          <div style={{ marginTop: 10 }}>
-            <Btn small variant="success" onClick={handleMarkPaid}>✓ Mark All Tickets Paid</Btn>
-          </div>
+          {isAdmin && (
+            <div style={{ marginTop: 10 }}>
+              <Btn small variant="success" onClick={handleMarkPaid}>✓ Mark All Tickets Paid</Btn>
+            </div>
+          )}
         </div>
       )}
 
@@ -463,7 +467,7 @@ function NewInvoiceTicketPicker({ clientId, clientName, selected, onToggle }) {
 }
 
 // ─── Invoice editor (create / edit) ──────────────────────────────────────────
-export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, showToast, onRefresh }) {
+export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, showToast, onRefresh, isAdmin = false }) {
   const isNew = !invoice;
   const [form, setForm] = useState(() => {
     if (prefill) return { ...EMPTY_INVOICE, ...prefill, _draft: undefined };
@@ -771,6 +775,7 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
           invoice={liveInvoice}
           showToast={showToast}
           onRefresh={refreshLive}
+          isAdmin={isAdmin}
         />
       )}
 
@@ -781,6 +786,7 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
           invoice={liveInvoice}
           showToast={showToast}
           onInvoiceUpdated={handleInvoiceUpdated}
+          isAdmin={isAdmin}
         />
       )}
     </>
@@ -788,7 +794,7 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
 }
 
 // ─── Invoice editor page (routed: /invoices/new and /invoices/:invoiceId) ─────
-export function InvoiceEditorRoute({ showToast, prefill = null, onDraftConsumed }) {
+export function InvoiceEditorRoute({ showToast, prefill = null, onDraftConsumed, isAdmin = false }) {
   const { invoiceId } = useParams();
   const navigate = useNavigate();
   const isNew = !invoiceId;                       // /invoices/new has no :invoiceId
@@ -828,12 +834,13 @@ export function InvoiceEditorRoute({ showToast, prefill = null, onDraftConsumed 
       onSave={handleSave}
       onCancel={handleCancel}
       showToast={showToast}
+      isAdmin={isAdmin}
     />
   );
 }
 
 // ─── Invoice list (routed: /invoices) ─────────────────────────────────────────
-function InvoiceListTab({ showToast }) {
+function InvoiceListTab({ showToast, isAdmin = false }) {
   const navigate = useNavigate();
   const [invoices, setInvoices] = useState([]);
   const [total,    setTotal]    = useState(0);
@@ -927,7 +934,7 @@ function InvoiceListTab({ showToast }) {
                       <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                         <Btn small variant="ghost" onClick={() => openPdfWithAuth(invoicePdfUrl(inv.id))}>PDF</Btn>
                         <Btn small variant="secondary" onClick={() => handleEdit(inv)}>Edit</Btn>
-                        <Btn small variant="danger" onClick={() => handleDelete(inv.id)}>Delete</Btn>
+                        {isAdmin && <Btn small variant="danger" onClick={() => handleDelete(inv.id)}>Delete</Btn>}
                       </div>
                     </td>
                   </tr>
@@ -1143,7 +1150,7 @@ function RecurringInvoicesTab({ showToast, clients = [] }) {
 
 // ─── Page shell (tabs) ──────────────────────────────────────────────────────────
 
-export default function InvoicesPage({ showToast, features }) {
+export default function InvoicesPage({ showToast, features, isAdmin = false }) {
   const [tab, setTab] = useState("invoices");
   const [clients, setClients] = useState([]);
   const showRecurring = features?.recurring_invoicing !== false;
@@ -1161,7 +1168,7 @@ export default function InvoicesPage({ showToast, features }) {
           </button>
         ))}
       </div>
-      {tab === "invoices" && <InvoiceListTab showToast={showToast} />}
+      {tab === "invoices" && <InvoiceListTab showToast={showToast} isAdmin={isAdmin} />}
       {tab === "recurring" && showRecurring && <RecurringInvoicesTab showToast={showToast} clients={clients} />}
     </div>
   );

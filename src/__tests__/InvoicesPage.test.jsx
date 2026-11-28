@@ -111,3 +111,47 @@ test("Recurring tab is hidden when the recurring_invoicing feature is disabled",
   expect(await screen.findByText("INV-2026-00001")).toBeInTheDocument();
   expect(screen.queryByText("Recurring")).not.toBeInTheDocument();
 });
+
+// ─── Admin-only controls (backend returns 403 for technicians) ────────────────
+
+function renderList(isAdmin) {
+  return render(
+    <MemoryRouter initialEntries={["/invoices"]}>
+      <InvoicesPage showToast={noop} isAdmin={isAdmin} />
+    </MemoryRouter>
+  );
+}
+
+function renderEditor(isAdmin) {
+  return render(
+    <MemoryRouter initialEntries={["/invoices/INV-2026-00042"]}>
+      <Routes>
+        <Route path="/invoices/:invoiceId" element={<InvoiceEditorRoute showToast={noop} isAdmin={isAdmin} />} />
+      </Routes>
+    </MemoryRouter>
+  );
+}
+
+test("invoice list shows Delete for admins", async () => {
+  renderList(true);
+  await screen.findByText("INV-2026-00001");
+  expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
+});
+
+test("invoice list hides Delete from technicians but keeps Edit", async () => {
+  renderList(false);
+  await screen.findByText("INV-2026-00001");
+  expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+});
+
+test("payments panel shows Record Payment for admins", async () => {
+  renderEditor(true);
+  expect(await screen.findByText("+ Record Payment")).toBeInTheDocument();
+});
+
+test("payments panel hides Record Payment from technicians", async () => {
+  renderEditor(false);
+  await screen.findByText("Payments");
+  expect(screen.queryByText("+ Record Payment")).not.toBeInTheDocument();
+});

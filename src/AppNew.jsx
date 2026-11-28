@@ -342,7 +342,7 @@ export default function AppNew({
                 saving={saving}
                 onSave={handleSave}
                 onBack={() => { navigate("/tickets"); loadList(); }}
-                onDelete={handleDelete}
+                onDelete={isAdmin ? handleDelete : undefined}
                 onCreateInvoice={handleCreateInvoiceFromTicket}
                 users={users}
                 currentUser={user}
@@ -353,12 +353,12 @@ export default function AppNew({
                 features={features}
               />
             } />
-            {features?.leads !== false && <Route path="/leads" element={<LeadsPage showToast={showToast} />} />}
+            {features?.leads !== false && <Route path="/leads" element={<LeadsPage showToast={showToast} isAdmin={isAdmin} />} />}
             <Route path="/clients"   element={<ClientsPage showToast={showToast} features={features} isAdmin={isAdmin} />} />
             <Route path="/clients/:clientId" element={<ClientDetailPage showToast={showToast} features={features} isAdmin={isAdmin} />} />
-            <Route path="/invoices"      element={<InvoicesPage showToast={showToast} features={features} />} />
-            <Route path="/invoices/new"  element={<InvoiceEditorRoute showToast={showToast} prefill={invoiceDraft} onDraftConsumed={() => setInvoiceDraft(null)} />} />
-            <Route path="/invoices/:invoiceId" element={<InvoiceEditorRoute showToast={showToast} />} />
+            <Route path="/invoices"      element={<InvoicesPage showToast={showToast} features={features} isAdmin={isAdmin} />} />
+            <Route path="/invoices/new"  element={<InvoiceEditorRoute showToast={showToast} prefill={invoiceDraft} onDraftConsumed={() => setInvoiceDraft(null)} isAdmin={isAdmin} />} />
+            <Route path="/invoices/:invoiceId" element={<InvoiceEditorRoute showToast={showToast} isAdmin={isAdmin} />} />
             {features?.quotes !== false && <Route path="/projects" element={<ProjectsPage showToast={showToast} />} />}
             {features?.quotes !== false && <Route path="/quotes" element={<QuotesPage showToast={showToast} />} />}
             {features?.quotes !== false && <Route path="/quotes/new" element={<QuoteEditorRoute showToast={showToast} />} />}

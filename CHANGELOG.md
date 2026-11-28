@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.56.4] — 2026-11-27
+
+### Added
+- `src/__tests__/AppNew.test.jsx` (15 tests) covering the app shell: sidebar groups and items,
+  related views living in tabs instead of the sidebar, tab bars per section with the
+  `scheduling` / `leads` / `quotes` feature flags and the admin-only Portal tab, no tab bar on
+  detail/editor pages, footer content, and the admin-only ticket-delete wiring. Test-only change.
+
+## [1.56.3] — 2026-11-27
+
+### Changed
+- Admin-only controls are now hidden from technicians instead of showing and failing with a 403
+  (the backend restrictions from 1.52.1 are unchanged): Delete on the invoice list, Record Payment,
+  the payment Delete (×) button, "Mark All Tickets Paid", Delete Ticket in the ticket editor, and
+  Export CSV on Leads. `AppNew.jsx` passes `isAdmin` to `InvoicesPage`, `InvoiceEditorRoute` and
+  `LeadsPage`; the props default to `false`, so a missing prop hides the controls.
+- Removed the unused "Total Tickets" / "Resolved / Closed" click handlers from `DashboardPage.jsx`
+  (those cards stopped rendering in 1.55.0).
+
 ## [1.56.2] — 2026-11-27
 
 ### Changed

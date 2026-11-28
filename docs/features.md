@@ -129,7 +129,7 @@
 ### Users
 - Admin user management (create, edit, deactivate)
 - Role-based access: admin and technician
-- Admin-only: deleting invoices/tickets, recording or deleting payments, bulk mark-paid, and lead CSV export (technicians get 403)
+- Admin-only controls are hidden from technicians (not just rejected): deleting invoices/tickets, recording or deleting payments, bulk mark-paid, and lead CSV export
 - Self-service password change; minimum 8-character passwords enforced
 
 ### Appearance (admin only)

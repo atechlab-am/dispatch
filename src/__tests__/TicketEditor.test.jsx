@@ -342,3 +342,12 @@ describe("Services section", () => {
     expect(await screen.findByText("No matches")).toBeInTheDocument();
   });
 });
+
+test("Delete Ticket only renders when an onDelete handler is passed (admins only; backend returns 403 otherwise)", () => {
+  const { unmount } = render(<TicketEditor ticket={baseTicket()} onSave={vi.fn()} onDelete={vi.fn()} showToast={() => {}} />);
+  expect(screen.getByText("Delete Ticket")).toBeInTheDocument();
+  unmount();
+
+  render(<TicketEditor ticket={baseTicket()} onSave={vi.fn()} showToast={() => {}} />);
+  expect(screen.queryByText("Delete Ticket")).not.toBeInTheDocument();
+});

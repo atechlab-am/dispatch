@@ -329,9 +329,7 @@ export default function DashboardPage({ user, onSelectTicket, onNavigate, showTo
 
   // Map each stat card label to a navigation action
   const statNav = {
-    "Total Tickets":      () => nav("All Tickets"),
     "Active":             () => nav("Active", t => ACTIVE_STATUSES.has(t.status)),
-    "Resolved / Closed":  () => nav("Resolved / Closed", t => t.status === "Resolved" || t.status === "Closed"),
     "Urgent":             () => nav("Urgent", t => t.priority === "Urgent"),
     // Filter by the server's IDs so the list matches the card (paused SLA clocks are excluded).
     "SLA Breached":       () => nav("SLA Breached", t => breachedIds.has(t.id)),

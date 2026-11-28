@@ -76,7 +76,7 @@ function isOverdue(d) {
   return new Date(d + "T00:00:00") < new Date(new Date().toDateString());
 }
 
-export default function LeadsPage({ showToast }) {
+export default function LeadsPage({ showToast, isAdmin = false }) {
   const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState("active"); // active | lost | all
@@ -280,7 +280,7 @@ export default function LeadsPage({ showToast }) {
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <input id="leads-csv-input" type="file" accept=".csv,text/csv" onChange={handleImportFile} style={{ display: "none" }} />
           <Btn variant="ghost" small onClick={downloadLeadsSampleCsv}>Sample CSV</Btn>
-          <Btn variant="secondary" small onClick={downloadLeadsCsv}>↓ Export CSV</Btn>
+          {isAdmin && <Btn variant="secondary" small onClick={downloadLeadsCsv}>↓ Export CSV</Btn>}
           <Btn variant="secondary" small disabled={importing} onClick={() => document.getElementById("leads-csv-input").click()}>
             {importing ? "Importing…" : "Import CSV"}
           </Btn>

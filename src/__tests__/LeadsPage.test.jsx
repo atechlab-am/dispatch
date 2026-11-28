@@ -145,3 +145,16 @@ test("resize handle does not trigger a column sort", async () => {
 
   expect(screen.queryByText(/Business Name.*[▲▼]/)).not.toBeInTheDocument();
 });
+
+test("Export CSV is shown to admins and hidden from technicians (backend export is admin-only)", async () => {
+  listLeads.mockResolvedValue([LEAD_ONE]);
+  const { unmount } = render(<LeadsPage showToast={() => {}} isAdmin />);
+  await screen.findByText("Acme Plumbing");
+  expect(screen.getByText("↓ Export CSV")).toBeInTheDocument();
+  unmount();
+
+  render(<LeadsPage showToast={() => {}} />);
+  await screen.findByText("Acme Plumbing");
+  expect(screen.queryByText("↓ Export CSV")).not.toBeInTheDocument();
+  expect(screen.getByText("Import CSV")).toBeInTheDocument();
+});
