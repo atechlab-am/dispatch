@@ -26,6 +26,7 @@ import NotificationBell from "./NotificationBell.jsx";
 import SuiteSwitcher from "./SuiteSwitcher.jsx";
 import GlobalSearch from "./GlobalSearch.jsx";
 import SectionTabs, { sectionFor, sectionForExact } from "./SectionTabs.jsx";
+import AppFooter from "./AppFooter.jsx";
 
 // ─── Icon set (inline SVG helpers) ───────────────────────────────────────────
 const Icon = ({ d, size = 18, style = {} }) => (
@@ -396,6 +397,8 @@ export default function AppNew({
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </div>
+
+        <AppFooter version={features?.version} />
       </div>
 
       {/* Modals */}

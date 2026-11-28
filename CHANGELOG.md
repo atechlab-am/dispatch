@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.56.1] — 2026-11-27
+
+### Added
+- Footer now links to the GitHub repo (https://github.com/atechlab-am/dispatch), opening in a new
+  tab with `rel="noopener noreferrer"`. URL is the `FOOTER_REPO_URL` constant in `src/AppFooter.jsx`.
+
+## [1.56.0] — 2026-11-27
+
+### Added
+- Footer at the bottom of the staff app showing "Created by ATechSolutions" and the running
+  version (`src/AppFooter.jsx`, rendered in `src/AppNew.jsx`). The version comes from the new
+  `version` field on `GET /api/config` (reads the `VERSION` file), so it needs no GitHub call.
+  Staff app only — not shown on the login page or client portal. The attribution text is the
+  `FOOTER_CREATED_BY` constant in `AppFooter.jsx`.
+
 ## [1.55.0] — 2026-11-27
 
 ### Fixed

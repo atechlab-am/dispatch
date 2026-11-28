@@ -39,3 +39,13 @@ def test_semver_comparison():
     assert _semver_gt("1.0.0", "1.1.0") is False
     assert _semver_gt("2.0.0", "1.9.9") is True
     assert _semver_gt("v1.1.0", "1.0.0") is True   # handles v prefix
+
+
+def test_feature_config_includes_running_version(client, admin_headers):
+    """The footer reads the running version from the feature-config payload (no GitHub call)."""
+    from app.routers.version import _read_current_version
+    r = client.get("/api/config", headers=admin_headers)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["version"] == _read_current_version()
+    assert data["version"] not in ("", "unknown")

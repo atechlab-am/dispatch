@@ -159,6 +159,7 @@ class FeatureConfigOut(BaseModel):
     materials: bool
     backups: bool
     leads: bool
+    version: str = ""  # running app version (VERSION file), shown in the footer
     suite_apps: list[SuiteAppOut] = []
 
 
@@ -194,5 +195,6 @@ def get_feature_config(_: User = Depends(get_current_user)):
         materials=config.FEATURE_MATERIALS,
         backups=config.FEATURE_BACKUPS,
         leads=config.FEATURE_LEADS,
+        version=_read_current_version(),
         suite_apps=suite_apps,
     )
