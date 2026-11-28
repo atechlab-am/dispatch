@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.57.1] — 2026-11-27
+
+### Security
+- Cleared the findings from the new dependency-audit CI job; `npm audit --omit=dev` and
+  `pip-audit` now both report no vulnerabilities.
+  - `package-lock.json`: `npm audit fix` — `axios` 1.18.1 → 1.21.1, `follow-redirects` 1.16.0 →
+    1.16.3, `react-router` / `react-router-dom` 7.18.1 → 7.18.7 (all high severity), plus patch
+    bumps to `vite`, `vitest`, `postcss`, `undici`, `nanoid` and others. `package.json` is unchanged.
+    One moderate, dev-only advisory remains (vitest 4 is a major upgrade).
+  - `backend/requirements.txt`: `pillow` 12.2.0 → 13.0.0 (67 advisories; used by `qrcode` for the 2FA
+    QR code) and `python-jose[cryptography]` 3.5.0 → `PyJWT` 2.15.1 (python-jose and its `ecdsa`
+    dependency had unpatched advisories). `backend/app/security.py` now uses `import jwt`; token
+    format and behaviour are unchanged, so existing sessions stay valid (same HS256 key and claims).
+
+### Added
+- `backend/tests/test_jwt_tokens.py` (7 tests) pinning JWT behaviour after the library swap:
+  valid, expired, wrong-key, tampered payload, `alg: none`, wrong token type (2FA-pending / portal
+  used as access), and garbage / non-numeric `sub` tokens are all handled.
+
 ## [1.57.0] — 2026-11-27
 
 ### Security
