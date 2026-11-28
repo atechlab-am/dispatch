@@ -26,7 +26,7 @@ import NotificationBell from "./NotificationBell.jsx";
 import SuiteSwitcher from "./SuiteSwitcher.jsx";
 import GlobalSearch from "./GlobalSearch.jsx";
 import SectionTabs, { sectionFor, sectionForExact } from "./SectionTabs.jsx";
-import AppFooter from "./AppFooter.jsx";
+import AppFooter, { FOOTER_HEIGHT } from "./AppFooter.jsx";
 
 // ─── Icon set (inline SVG helpers) ───────────────────────────────────────────
 const Icon = ({ d, size = 18, style = {} }) => (
@@ -319,7 +319,7 @@ export default function AppNew({
         </div>
 
         {/* Page content */}
-        <div style={{ flex: 1, padding: 28, overflowY: "auto" }}>
+        <div style={{ flex: 1, padding: 28, paddingBottom: 28 + FOOTER_HEIGHT, overflowY: "auto" }}>
           <SectionTabs tabs={activeTabs} pathname={location.pathname} onNavigate={navigate} primary={primary} />
           <Routes>
             <Route path="/" element={
@@ -398,7 +398,7 @@ export default function AppNew({
           </Routes>
         </div>
 
-        <AppFooter version={features?.version} />
+        <AppFooter version={features?.version} offsetLeft={sidebarW} />
       </div>
 
       {/* Modals */}

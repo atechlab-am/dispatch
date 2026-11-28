@@ -122,7 +122,7 @@
 - Read notifications older than 90 days are purged automatically; unread notifications are never purged
 
 ### Navigation
-- Footer shows "Created by ATechSolutions", a GitHub link, and the running app version (staff app only)
+- Footer pinned to the bottom of the window, centered: "Built By: ATechSolutions", then the running app version with a GitHub link (staff app only)
 - Sidebar: Dashboard, Tickets, Clients, Billing, Documents, Reports (Docs and Settings pinned at the bottom)
 - Related views are tabs at the top of each section: **Tickets** (Tickets · Schedule · Recurring), **Clients** (Clients · Leads · Portal, admin only), **Billing** (Invoices · Quotes · Projects). Tabs for disabled features (`FEATURE_SCHEDULING`, `FEATURE_LEADS`, `FEATURE_QUOTES`) are hidden
 

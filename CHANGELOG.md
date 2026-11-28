@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.56.2] — 2026-11-27
+
+### Changed
+- Footer (`src/AppFooter.jsx`) is now pinned to the bottom of the window (`position: fixed`) and
+  centered over the page content, offset past the sidebar (including when it is collapsed).
+  Line 1 reads "Built By: ATechSolutions"; line 2 shows the version with the GitHub link next to
+  it (`v1.56.2 · GitHub`). Page content gets matching bottom padding (`FOOTER_HEIGHT`) so the
+  footer never covers the last rows.
+
 ## [1.56.1] — 2026-11-27
 
 ### Added
