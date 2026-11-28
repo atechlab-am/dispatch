@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
+from ..branding_validation import HexColor, ImageUrl
 from ..database import get_db
 from ..models.models import Branding, User, UserRole
 from ..ratelimit import limiter
@@ -15,9 +16,9 @@ router = APIRouter(prefix="/setup", tags=["setup"])
 class SetupBrandingIn(BaseModel):
     company_name: str = Field("Your Company", max_length=255)
     tagline: str = Field("", max_length=255)
-    primary_color: str = Field("#2563EB", max_length=20)
-    accent_color: str = Field("#F59E0B", max_length=20)
-    logo_url: str = ""
+    primary_color: HexColor = Field("#2563EB", max_length=20)
+    accent_color: HexColor = Field("#F59E0B", max_length=20)
+    logo_url: ImageUrl = ""
 
 
 class SetupIn(BaseModel):

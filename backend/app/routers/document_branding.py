@@ -5,6 +5,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..branding_validation import HexColor, ImageUrl, check_template_html
 from ..database import get_db
 from ..models.models import DocumentBranding, User
 from ..security import require_admin, get_current_user
@@ -18,12 +19,12 @@ router = APIRouter(prefix="/document-branding", tags=["document-branding"])
 class DocumentBrandingIn(BaseModel):
     company_name: str = Field("Your Company", max_length=255)
     website: str = Field("example.com", max_length=255)
-    primary_color: str = Field("#2563EB", max_length=20)
-    accent_color: str = Field("#F59E0B", max_length=20)
-    text_color: str = Field("#0F172A", max_length=20)
-    muted_color: str = Field("#64748B", max_length=20)
-    on_color_text: str = Field("#FFFFFF", max_length=20)
-    logo_url: str = ""
+    primary_color: HexColor = Field("#2563EB", max_length=20)
+    accent_color: HexColor = Field("#F59E0B", max_length=20)
+    text_color: HexColor = Field("#0F172A", max_length=20)
+    muted_color: HexColor = Field("#64748B", max_length=20)
+    on_color_text: HexColor = Field("#FFFFFF", max_length=20)
+    logo_url: ImageUrl = ""
     footer_text: str = Field("Thank you for your business", max_length=500)
     font_size_header: int = Field(22, ge=10, le=48)
     font_size_body: int = Field(14, ge=8, le=24)
@@ -36,6 +37,13 @@ class DocumentBrandingIn(BaseModel):
 
 
 class DocumentBrandingOut(DocumentBrandingIn):
+    # Read side stays tolerant: rows saved before validation existed must still load.
+    primary_color: str = ""
+    accent_color: str = ""
+    text_color: str = ""
+    muted_color: str = ""
+    on_color_text: str = ""
+    logo_url: str = ""
     updated_at: datetime
     model_config = {"from_attributes": True}
 
@@ -125,6 +133,11 @@ def update_document_branding(
     # a broken template must never be persisted, since a saved broken
     # template would otherwise silently fall back to the default layout on
     # every real invoice/quote from then on with no visible error.
+    for label, tpl in (("Invoice", body.custom_invoice_template), ("Quote", body.custom_quote_template)):
+        try:
+            check_template_html(tpl)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=f"{label} template error: {e}")
     if body.use_custom_invoice_template and body.custom_invoice_template:
         try:
             render_template(body.custom_invoice_template, _sample_invoice_context())
@@ -165,8 +178,16 @@ class PreviewIn(BaseModel):
     template: str
 
 
+def _check_preview(template: str) -> None:
+    try:
+        check_template_html(template)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=f"Template error: {e}")
+
+
 @router.post("/preview/invoice", response_class=HTMLResponse)
 def preview_invoice_template(body: PreviewIn, _: User = Depends(get_current_user)):
+    _check_preview(body.template)
     try:
         return HTMLResponse(content=render_template(body.template, _sample_invoice_context()))
     except TemplateRenderError as e:
@@ -175,6 +196,7 @@ def preview_invoice_template(body: PreviewIn, _: User = Depends(get_current_user
 
 @router.post("/preview/quote", response_class=HTMLResponse)
 def preview_quote_template(body: PreviewIn, _: User = Depends(get_current_user)):
+    _check_preview(body.template)
     try:
         return HTMLResponse(content=render_template(body.template, _sample_quote_context()))
     except TemplateRenderError as e:

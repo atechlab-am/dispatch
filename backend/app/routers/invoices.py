@@ -798,7 +798,6 @@ _INVOICE_DEFAULT_TEMPLATE = """<!DOCTYPE html>
 <meta charset="UTF-8">
 <title>Invoice {{invoice_id}}</title>
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap');
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:'Inter',Arial,sans-serif;font-size:{{font_size_body}}px;color:{{text_color}};background:#f1f5f9;padding:32px}
   .page{position:relative;max-width:780px;margin:0 auto;background:#fff;border-radius:12px;box-shadow:0 2px 16px rgba(0,0,0,0.10);overflow:hidden}

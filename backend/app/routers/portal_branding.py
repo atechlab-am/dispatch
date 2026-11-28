@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..branding_validation import HexColor, ImageUrl
 from ..database import get_db
 from ..models.models import PortalBranding, User
 from ..security import require_admin
@@ -13,15 +14,22 @@ router = APIRouter(prefix="/portal-branding", tags=["portal-branding"])
 
 class PortalBrandingIn(BaseModel):
     company_name: str = Field("Your Company", max_length=255)
-    primary_color: str = Field("#2563EB", max_length=20)
-    accent_color: str = Field("#F59E0B", max_length=20)
-    text_color: str = Field("#0D1B2A", max_length=20)
-    muted_color: str = Field("#5B6D82", max_length=20)
-    on_color_text: str = Field("#FFFFFF", max_length=20)
-    logo_url: str = ""
+    primary_color: HexColor = Field("#2563EB", max_length=20)
+    accent_color: HexColor = Field("#F59E0B", max_length=20)
+    text_color: HexColor = Field("#0D1B2A", max_length=20)
+    muted_color: HexColor = Field("#5B6D82", max_length=20)
+    on_color_text: HexColor = Field("#FFFFFF", max_length=20)
+    logo_url: ImageUrl = ""
 
 
 class PortalBrandingOut(PortalBrandingIn):
+    # Read side stays tolerant: rows saved before validation existed must still load.
+    primary_color: str = ""
+    accent_color: str = ""
+    text_color: str = ""
+    muted_color: str = ""
+    on_color_text: str = ""
+    logo_url: str = ""
     updated_at: datetime
     model_config = {"from_attributes": True}
 

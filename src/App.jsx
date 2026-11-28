@@ -30,6 +30,7 @@ import SetupPage from "./SetupPage.jsx";
 import { getSetupStatus } from "./api/setup.js";
 import AppNew from "./AppNew.jsx";
 import { BrandingProvider, useBranding } from "./branding.jsx";
+import { openHtmlWindow } from "./printWindow.js";
 
 // ─── Brand tokens ─────────────────────────────────────────────────────────────
 const brand = {
@@ -311,12 +312,9 @@ ${ticket.internalNotes ? `<div class="notes-box"><h3>Notes</h3><p>${esc(ticket.i
 <div class="footer">
   ${esc(companyName)}
 </div>
-<script>window.onload=()=>window.print();</script>
 </body></html>`;
 
-  const win = window.open("", "_blank");
-  win.document.write(html);
-  win.document.close();
+  openHtmlWindow(html, { print: true });
 };
 
 // ─── UI primitives ────────────────────────────────────────────────────────────

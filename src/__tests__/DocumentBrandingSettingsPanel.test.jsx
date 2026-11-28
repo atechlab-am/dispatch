@@ -157,9 +157,9 @@ test("enabling a custom invoice template reveals the editor, placeholders, and p
 
 test("previewing an invoice template opens the rendered HTML", async () => {
   previewInvoiceTemplate.mockResolvedValue("<html><body>Preview</body></html>");
-  const openSpy = vi.spyOn(window, "open").mockReturnValue({
-    document: { open: vi.fn(), write: vi.fn(), close: vi.fn() },
-  });
+  URL.createObjectURL = vi.fn(() => "blob:preview");
+  URL.revokeObjectURL = vi.fn();
+  const openSpy = vi.spyOn(window, "open").mockReturnValue({ addEventListener: vi.fn() });
 
   render(<DocumentBrandingSettingsPanel onClose={() => {}} showToast={vi.fn()} />);
   await screen.findByDisplayValue("Your Company");
@@ -170,7 +170,7 @@ test("previewing an invoice template opens the rendered HTML", async () => {
   fireEvent.click(screen.getByText("👁 Preview"));
 
   await waitFor(() => expect(previewInvoiceTemplate).toHaveBeenCalledWith("<html>{{invoice_id}}</html>"));
-  await waitFor(() => expect(openSpy).toHaveBeenCalled());
+  await waitFor(() => expect(openSpy).toHaveBeenCalledWith("blob:preview", "_blank"));
   openSpy.mockRestore();
 });
 

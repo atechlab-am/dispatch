@@ -138,6 +138,7 @@
 - Changing a password (yourself, or an admin resetting it) signs the account out of its other sessions; deactivating a user signs them out everywhere. Refresh tokens are single-use
 
 ### Appearance (admin only)
+- Appearance values are validated: colours must be hex, logos/favicons an http(s) URL or an uploaded image; custom invoice/quote templates containing scripts, iframes, forms or event handlers are rejected. Printed/previewed documents open in a script-free window
 - Company-wide branding — company name, tagline, logo, favicon, primary/accent colors, sidebar dark/light style (New UI → Settings → ✦ Appearance)
 - **Font colors** — Body Text, Muted Text, and Text on Buttons/Headers are all customizable and apply app-wide (every page), not just within the settings panel itself
 - Saved server-side and shared by everyone who uses the app — not a per-browser or per-user setting

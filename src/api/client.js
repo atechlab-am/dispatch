@@ -1,4 +1,5 @@
 import axios from "axios";
+import { openHtmlWindow } from "../printWindow.js";
 
 const STORAGE_KEY = "dispatch_rt";
 
@@ -134,11 +135,8 @@ export async function downloadWithAuth(url, filename) {
 // Fetch an HTML page with auth and open it in a new window for printing
 export async function openPdfWithAuth(url) {
   const res = await client.get(url, { responseType: "text" });
-  const win = window.open("", "_blank");
-  if (!win) return;
-  win.document.open();
-  win.document.write(res.data);
-  win.document.close();
+  // Server-rendered documents ask the browser to print; do that here instead of via inline script.
+  openHtmlWindow(res.data, { print: true });
 }
 
 export default client;

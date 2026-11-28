@@ -9,6 +9,7 @@ import {
   createFormInstance, updateFormInstance, deleteFormInstance,
 } from "./api/formTemplates.js";
 
+import { openHtmlWindow } from "./printWindow.js";
 const brand = {
   blue: "var(--dispatch-primary)", accent: "#F59E0B", bg: "var(--dispatch-bg)", surface: "var(--dispatch-surface)",
   border: "var(--dispatch-border)", text: "var(--dispatch-text)", muted: "var(--dispatch-muted)",
@@ -74,11 +75,9 @@ function printInstance(instance, ticket) {
     <tbody>${rows}</tbody>
   </table>
 </div>
-<script>window.onload=()=>{window.print();}<\/script>
 </body></html>`;
 
-  const w = window.open("", "_blank");
-  if (w) { w.document.write(html); w.document.close(); }
+  openHtmlWindow(html, { print: true });
 }
 
 // ─── Fill modal ───────────────────────────────────────────────────────────────

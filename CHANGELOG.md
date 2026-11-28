@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.64.0] — 2026-11-28
+
+### Fixed — print windows (#11)
+- Invoices, quotes, ticket summaries, forms and template previews no longer use `document.write` on a
+  window of our own origin. The HTML opens from a Blob URL with a Content-Security-Policy that forbids
+  scripts, plugins, forms and `<base>`; any `<script>` in the markup is also removed. Printing is now
+  triggered from the app (`src/printWindow.js`) instead of inline script. A blocked popup no longer throws
+  (the ticket print path used to).
+
+### Fixed — appearance and template validation (#18)
+- Colours must be hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`); logo/favicon must be empty, an `http(s)`
+  URL, or an embedded base64 PNG/JPEG/GIF/WebP/SVG/ICO under 2 MB. Applies to staff, login, portal and
+  document branding and to first-run setup. These values were interpolated unescaped into HTML/CSS.
+- Custom invoice/quote templates are rejected (422, with the offending text named) if they contain
+  `<script>`, `<iframe>/<object>/<embed>/<form>/<base>/<link>/<meta>/<svg>`, inline event handlers,
+  `javascript:` URLs, `@import`, or scriptable CSS. Checked on save and on preview.
+- Migration 0051 resets any stored colour/logo that would not pass validation to its default.
+- The default invoice template no longer loads Google Fonts.
+
 ## [1.63.0] — 2026-11-28
 
 ### Fixed — inbound email

@@ -4,6 +4,7 @@ import {
   previewInvoiceTemplate, previewQuoteTemplate,
 } from "./api/documentBranding.js";
 import { UploadButton, PRESET_PALETTES } from "./brandingUpload.jsx";
+import { openHtmlWindow } from "./printWindow.js";
 
 const radius = 10;
 const inp = {
@@ -50,11 +51,7 @@ function FontSizeSlider({ label: sliderLabel, value, min, max, onChange }) {
 }
 
 function openHtmlInNewTab(html) {
-  const win = window.open("", "_blank");
-  if (!win) return;
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
+  openHtmlWindow(html);
 }
 
 function TemplateEditor({ docType, label: sectionLabel, useCustom, onToggle, template, onTemplateChange, placeholders, showToast }) {
