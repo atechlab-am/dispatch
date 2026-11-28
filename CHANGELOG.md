@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.68.0] — 2026-11-28
+
+### Security — nginx and container hardening (#9, #10)
+- **Content-Security-Policy** on the staff app and the portal: scripts, styles, fonts, connections and
+  forms only from our own origin (inline styles allowed for React style props), no plugins, no `<base>`,
+  `frame-ancestors` self (staff) / none (portal). Possible now that print windows no longer use
+  `document.write`. Logos may still load from any http(s) URL.
+- **HSTS** is sent when the request arrived over HTTPS (reverse proxy sets `X-Forwarded-Proto: https`).
+- **Staff nginx rate limits:** 50 req/s per IP on `/api/` and 5 req/s (burst 20) on sign-in and refresh;
+  excess requests get 429.
+- Hashed build assets are served with a one-year cache lifetime.
+- **Backend container is read-only** apart from the uploads volume and a 1 GB `/tmp` tmpfs; the frontend
+  containers are read-only with tmpfs for nginx's cache/run dirs. Process and memory limits on backend
+  (`BACKEND_MEM_LIMIT`, default 1g) and nginx; Postgres gets `no-new-privileges` and a process limit.
+  Checked on the full stack: startup, migrations, setup, login, ticket and attachment upload.
+
 ## [1.67.0] — 2026-11-28
 
 ### Security — session revocation and login lockout (#7, #5)
