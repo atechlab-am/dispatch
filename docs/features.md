@@ -114,6 +114,7 @@
 - SLA compliance % by priority
 - AR aging — outstanding receivables bucketed 30/60/90 days overdue, as of a chosen date
 - Quote conversion — approval/ticket/invoice stage counts, conversion rates, average approval→ticket and ticket→invoice time, and $ value per stage
+- CSV exports are safe to open in Excel/Sheets: text cells that look like formulas are prefixed with an apostrophe (re-importing our own export undoes it)
 - All reports have CSV export; revenue/technician/SLA/quote conversion also support date-range filters
 
 ### Notifications

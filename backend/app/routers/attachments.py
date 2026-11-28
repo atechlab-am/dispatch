@@ -11,6 +11,7 @@ from ..database import get_db
 from ..models.models import Ticket, TicketAttachment, User
 from ..schemas import AttachmentOut
 from ..security import get_current_user
+from ..uploads import check_upload, read_limited, safe_display_name
 from .. import config
 
 router = APIRouter(tags=["attachments"])
@@ -65,13 +66,11 @@ async def upload_attachment(
     if mime not in ALLOWED_TYPES:
         raise HTTPException(status_code=415, detail=f"File type not allowed: {mime}")
 
-    contents = await file.read()
-    if len(contents) > MAX_SIZE:
-        raise HTTPException(status_code=413, detail="File exceeds 10 MB limit")
+    contents = await read_limited(file, MAX_SIZE, "10 MB")
     if len(contents) == 0:
         raise HTTPException(status_code=400, detail="Empty file")
+    ext = check_upload(mime, contents)   # content must match the declared type; extension comes from it
 
-    ext = Path(file.filename or "file").suffix
     stored_name = f"{uuid.uuid4().hex}{ext}"
     ticket_dir = UPLOAD_DIR / ticket_id
     ticket_dir.mkdir(parents=True, exist_ok=True)
@@ -81,13 +80,18 @@ async def upload_attachment(
     att = TicketAttachment(
         ticket_id=ticket_id,
         filename=stored_name,
-        original_name=file.filename or stored_name,
+        original_name=safe_display_name(file.filename, stored_name),
         mime_type=mime,
         size=len(contents),
         uploaded_by=current_user.id,
     )
-    db.add(att)
-    db.commit()
+    try:
+        db.add(att)
+        db.commit()
+    except Exception:
+        db.rollback()
+        dest.unlink(missing_ok=True)   # don't leave an orphaned file behind a failed insert
+        raise
     db.refresh(att)
     return att
 
@@ -107,6 +111,7 @@ def download_attachment(
     return FileResponse(
         path=str(path),
         media_type=att.mime_type,
+        headers={"X-Content-Type-Options": "nosniff"},
         filename=att.original_name,
     )
 

@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from .. import csvutil
+from ..uploads import read_limited
 from ..models.models import (
     Client, Lead, LeadActivity, LeadActivityType, LeadPriority, LeadSource, LeadStage,
     OutreachChannel, User,
@@ -409,7 +411,7 @@ def _resolve_enum_alias(raw: str, aliases: dict, enum_cls) -> Optional[str]:
 def download_sample_csv(_: User = Depends(get_current_user)):
     _require_enabled()
     buf = io.StringIO()
-    writer = csv.writer(buf)
+    writer = csvutil.writer(buf)
     writer.writerow(SAMPLE_HEADERS)
     writer.writerows(SAMPLE_ROWS)
     from fastapi.responses import Response
@@ -423,7 +425,7 @@ def download_sample_csv(_: User = Depends(get_current_user)):
 def export_leads_csv(db: Session = Depends(get_db), _: User = Depends(require_admin)):
     _require_enabled()
     buf = io.StringIO()
-    writer = csv.writer(buf)
+    writer = csvutil.writer(buf)
     writer.writerow(IMPORT_EXPORT_COLUMNS)
     for lead in db.query(Lead).order_by(Lead.created_at.desc()).all():
         writer.writerow([
@@ -454,11 +456,9 @@ async def import_leads_csv(
     every row before writing anything — a single bad file can't half-import."""
     _require_enabled()
 
-    contents = await file.read()
+    contents = await read_limited(file, MAX_IMPORT_SIZE, "2 MB")
     if len(contents) == 0:
         raise HTTPException(status_code=400, detail="Empty file")
-    if len(contents) > MAX_IMPORT_SIZE:
-        raise HTTPException(status_code=413, detail="File exceeds 2 MB limit")
 
     text = None
     for encoding in ("utf-8-sig", "utf-8"):
@@ -502,7 +502,7 @@ async def import_leads_csv(
         for raw_key, raw_val in raw_row.items():
             internal = header_map.get(raw_key)
             if internal:
-                row[internal] = (raw_val or "").strip()
+                row[internal] = csvutil.unescape_cell((raw_val or "").strip())  # undo export-time formula escaping
 
         # Re-importing this app's own Export CSV includes an `id` column —
         # when a row's id matches an existing lead, update that lead in place

@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.61.0] — 2026-11-28
+
+### Security — CSV formula injection
+- Exports now neutralise cells that spreadsheets would run as formulas: any text cell starting with
+  `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading apostrophe, so it opens as plain text.
+  Ticket titles, client names, lead data, notes and portal / inbound-email content are all
+  attacker-controlled. Plain numbers such as `-50.00` are left alone. Applies to the ticket export, the
+  lead export and sample CSV, and all five report exports (new `app/csvutil.py`).
+- The lead and materials CSV **imports** strip that apostrophe again, so exporting and re-importing
+  our own file round-trips unchanged (a phone number like `+1 514…` doesn't come back with a stray `'`).
+
+### Security — file uploads
+- **Content must match the declared type.** The browser-supplied `Content-Type` was trusted, so a
+  script or HTML file could be uploaded as `image/png`. Uploads are now verified by their bytes: image
+  magic numbers, `%PDF-`, the legacy Office (OLE) header, OOXML zips containing the right part
+  (`word/document.xml`, `xl/workbook.xml`, `ppt/presentation.xml`), a real zip for `application/zip`,
+  and no NUL bytes for `text/plain`. A mismatch is a 415. Applies to ticket attachments and the
+  document library (new `app/uploads.py`).
+- **The stored extension comes from the verified type**, never from the client's filename (an upload
+  named `evil.html` that really is a PNG is stored as `<uuid>.png`). The name shown to users is stripped
+  of path components and control characters and capped at 255 characters.
+- **Size limits are enforced while reading** (64 KB chunks, 413 as soon as the limit is passed) instead
+  of buffering the whole body first. Also used for the lead / materials CSV imports.
+- **No orphaned files**: if saving the database row fails, the file just written is removed; and
+  deleting a ticket now removes its uploaded files from disk (they used to stay forever).
+- Downloads are sent with `X-Content-Type-Options: nosniff` (as attachments, as before).
+
+### Added
+- `backend/tests/test_csv_injection.py` (23) and `backend/tests/test_upload_hardening.py` (58).
+
 ## [1.60.1] — 2026-11-28
 
 ### Fixed

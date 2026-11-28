@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models.models import Document, User
 from ..security import get_current_user
+from ..uploads import check_upload, read_limited, safe_display_name
 from .. import config
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -133,16 +134,15 @@ async def upload_document(
     if mime not in ALLOWED_TYPES:
         raise HTTPException(status_code=415, detail=f"File type not allowed: {mime}")
 
-    contents = await file.read()
+    contents = await read_limited(file, MAX_SIZE, "20 MB")
     if len(contents) == 0:
         raise HTTPException(status_code=400, detail="Empty file")
-    if len(contents) > MAX_SIZE:
-        raise HTTPException(status_code=413, detail="File exceeds 20 MB limit")
+    ext = check_upload(mime, contents)   # content must match the declared type; extension comes from it
 
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    ext = Path(file.filename or "file").suffix
     stored_name = f"{uuid.uuid4().hex}{ext}"
-    (UPLOAD_DIR / stored_name).write_bytes(contents)
+    dest = UPLOAD_DIR / stored_name
+    dest.write_bytes(contents)
 
     now = datetime.now(timezone.utc)
     doc = Document(
@@ -153,15 +153,20 @@ async def upload_document(
         tags=tags,
         requires_signature=requires_signature,
         filename=stored_name,
-        original_name=file.filename or stored_name,
+        original_name=safe_display_name(file.filename, stored_name),
         mime_type=mime,
         size=len(contents),
         uploaded_by=current_user.id,
         created_at=now,
         updated_at=now,
     )
-    db.add(doc)
-    db.commit()
+    try:
+        db.add(doc)
+        db.commit()
+    except Exception:
+        db.rollback()
+        dest.unlink(missing_ok=True)   # don't leave an orphaned file behind a failed insert
+        raise
     db.refresh(doc)
     return DocumentOut.from_orm_doc(doc)
 
@@ -209,7 +214,8 @@ def download_document(doc_id: int, db: Session = Depends(get_db), _: User = Depe
     path = UPLOAD_DIR / doc.filename
     if not path.exists():
         raise HTTPException(status_code=404, detail="File not found on disk")
-    return FileResponse(path=str(path), media_type=doc.mime_type, filename=doc.original_name)
+    return FileResponse(path=str(path), media_type=doc.mime_type, filename=doc.original_name,
+                        headers={"X-Content-Type-Options": "nosniff"})
 
 
 @router.delete("/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)

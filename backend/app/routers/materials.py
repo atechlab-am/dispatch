@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from .. import csvutil
+from ..uploads import read_limited
 from ..models.models import Material, User
 from ..security import get_current_user, require_admin
 from .. import config
@@ -124,11 +126,9 @@ async def import_materials_csv(
     count the header as row 1, matching what a user sees in a spreadsheet."""
     _require_enabled()
 
-    contents = await file.read()
+    contents = await read_limited(file, MAX_IMPORT_SIZE, "2 MB")
     if len(contents) == 0:
         raise HTTPException(status_code=400, detail="Empty file")
-    if len(contents) > MAX_IMPORT_SIZE:
-        raise HTTPException(status_code=413, detail="File exceeds 2 MB limit")
 
     try:
         text = contents.decode("utf-8-sig")
@@ -154,7 +154,7 @@ async def import_materials_csv(
 
     for i, raw_row in enumerate(rows):
         row_num = i + 2  # header is row 1, first data row is row 2
-        row = {(k or "").strip().lower(): (v or "").strip() for k, v in raw_row.items()}
+        row = {(k or "").strip().lower(): csvutil.unescape_cell((v or "").strip()) for k, v in raw_row.items()}
 
         name = row.get("name", "")
         if not name:

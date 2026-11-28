@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from .. import config
 from ..database import get_db
+from .. import csvutil
 from ..models.models import (
     HourLog, Invoice, InvoicePayment, InvoiceLine, Ticket,
     TicketStatus, User, Quote, QuoteStatus,
@@ -135,7 +136,7 @@ def revenue_csv(
     data = revenue_report(date_from=date_from, date_to=date_to, db=db, _=_)
 
     out = io.StringIO()
-    w = csv.writer(out)
+    w = csvutil.writer(out)
     w.writerow(["Month", "Total Billed", "Total Paid", "Outstanding"])
     for r in data.by_month:
         w.writerow([r.month, f"{r.total_billed:.2f}", f"{r.total_paid:.2f}", f"{r.total_billed - r.total_paid:.2f}"])
@@ -224,7 +225,7 @@ def technician_csv(
     data = technician_report(date_from=date_from, date_to=date_to, db=db, _=_)
 
     out = io.StringIO()
-    w = csv.writer(out)
+    w = csvutil.writer(out)
     w.writerow(["Technician", "Tickets Resolved", "Total Hours", "Total Labour ($)"])
     for r in data.rows:
         w.writerow([r.technician_name, r.tickets_resolved, f"{r.total_hours:.2f}", f"{r.total_labour:.2f}"])
@@ -312,7 +313,7 @@ def sla_csv(
     data = sla_report(date_from=date_from, date_to=date_to, db=db, _=_)
 
     out = io.StringIO()
-    w = csv.writer(out)
+    w = csvutil.writer(out)
     w.writerow(["Priority", "Total Resolved", "Within SLA", "Breached", "No SLA Set", "Compliance %"])
     for r in data.rows:
         w.writerow([r.priority, r.total, r.within_sla, r.breached, r.no_sla_set, f"{r.compliance_pct:.1f}%"])
@@ -425,7 +426,7 @@ def ar_aging_csv(
     data = ar_aging_report(as_of=as_of, db=db, _=_)
 
     out = io.StringIO()
-    w = csv.writer(out)
+    w = csvutil.writer(out)
     w.writerow(["Bucket", "Count", "Total"])
     for b in data.buckets:
         w.writerow([b.label, b.count, f"{b.total:.2f}"])
@@ -551,7 +552,7 @@ def quote_conversion_csv(
     data = quote_conversion_report(date_from=date_from, date_to=date_to, db=db, _=_)
 
     out = io.StringIO()
-    w = csv.writer(out)
+    w = csvutil.writer(out)
     w.writerow(["Status", "Count", "Total Value"])
     for r in data.by_status:
         w.writerow([r.status, r.count, f"{r.total_value:.2f}"])

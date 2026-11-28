@@ -1,5 +1,7 @@
 import csv
 import io
+import shutil
+from pathlib import Path
 from datetime import datetime, date, timezone, timedelta
 from typing import Optional
 
@@ -10,6 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .. import config
 from ..database import get_db
+from .. import csvutil
 from ..ids import next_id
 from ..models.models import User, Ticket, ServiceLine, HourLog, TicketMaterial, TicketStatus, ACTIVE_TICKET_STATUSES
 from ..schemas import TicketIn, TicketOut, TicketsPage, TicketListItem
@@ -192,7 +195,7 @@ def export_tickets(
     tickets = q.order_by(Ticket.created_at.desc()).all()
 
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = csvutil.writer(output)
     writer.writerow([
         "Ticket ID", "Type", "Status", "Priority", "Client Type",
         "Client Name", "Client Email", "Client Phone",
@@ -560,3 +563,6 @@ def delete_ticket(
         raise HTTPException(status_code=404, detail="Ticket not found")
     db.delete(ticket)
     db.commit()
+    # The attachment rows are gone (cascade); remove the files too so deleted tickets don't leave
+    # uploads on disk forever. The ID came from a row we just matched, so it is a plain TKT-… string.
+    shutil.rmtree(Path(config.UPLOAD_DIR) / ticket_id, ignore_errors=True)
