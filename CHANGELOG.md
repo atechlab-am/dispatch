@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.58.0] — 2026-11-27
+
+### Security
+- Sessions are now revoked when credentials change (previously a stolen refresh token survived a
+  password change). Refresh tokens are deleted when:
+  - a user changes their own password — every *other* session is signed out; the browser sends its
+    own refresh token so the current one is kept (`PUT /api/users/me/password` and
+    `POST /api/portal/auth/change-password` accept an optional `refresh_token`; without it all
+    sessions are signed out),
+  - an admin resets a staff user's password (`PUT /api/users/{id}`) or a portal account's
+    (`PATCH /api/portal/accounts/{id}`),
+  - a staff user is deactivated, via the edit form or `DELETE /api/users/{id}`.
+  Access tokens already issued stay valid until they expire (30 min); a deactivated user is blocked
+  immediately because the active flag is re-checked on every request.
+- Refresh-token rotation is now atomic and single-use. `/auth/refresh` and `/portal/auth/refresh`
+  claim the token with a `DELETE` and refuse the request if no row was deleted, so two concurrent
+  requests can no longer both mint a new token from the same old one.
+- Because of that, the staff and portal browser clients (`src/api/client.js`,
+  `src/portal/client.js`) retry a refresh once with the token now in `localStorage` when it is
+  refused — so a second tab that loses the rotation race stays signed in instead of logging out.
+
+### Added
+- `backend/tests/test_session_revocation.py` (12 tests), `src/__tests__/clientRefresh.test.js`
+  (10) and `src/__tests__/passwordChangeApi.test.js` (2).
+
 ## [1.57.1] — 2026-11-27
 
 ### Security

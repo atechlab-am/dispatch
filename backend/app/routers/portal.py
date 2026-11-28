@@ -48,6 +48,9 @@ class PortalUserOut(BaseModel):
 class PortalChangePasswordIn(BaseModel):
     current_password: str
     new_password: str = Field(..., min_length=8, max_length=128)
+    # The caller's own refresh token, if sent, is kept so this session survives; every other
+    # session for the account is signed out.
+    refresh_token: Optional[str] = Field(None, max_length=256)
 
 
 class PortalAccountIn(BaseModel):
@@ -206,7 +209,11 @@ def portal_refresh(request: Request, body: RefreshIn, db: Session = Depends(get_
     if not pu:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
 
-    db.delete(record)
+    # Atomic claim on the token — see the staff /auth/refresh for the reasoning.
+    claimed = db.query(PortalRefreshToken).filter(PortalRefreshToken.id == record.id).delete()
+    if not claimed:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired refresh token")
     access = create_portal_access_token(pu.id)
     raw_refresh, expires_at = create_refresh_token(pu.id)
     db.add(PortalRefreshToken(
@@ -245,6 +252,10 @@ def portal_change_password(
         raise HTTPException(status_code=400, detail="New password must differ from current password")
     pu.password_hash = hash_password(body.new_password)
     pu.must_change_password = False
+    others = db.query(PortalRefreshToken).filter(PortalRefreshToken.portal_user_id == pu.id)
+    if body.refresh_token:
+        others = others.filter(PortalRefreshToken.token_hash != hash_token(body.refresh_token))
+    others.delete(synchronize_session=False)
     db.commit()
     db.refresh(pu)
     return pu
@@ -577,6 +588,7 @@ def update_portal_account(
     if body.password is not None:
         pu.password_hash = hash_password(body.password)
         pu.must_change_password = True  # force re-change after admin resets password
+        db.query(PortalRefreshToken).filter(PortalRefreshToken.portal_user_id == pu.id).delete()
     if body.active is not None:
         pu.active = body.active
         if not body.active:

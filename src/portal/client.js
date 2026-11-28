@@ -29,11 +29,33 @@ export function hasStoredSession() {
 // from reactively. Refreshing up front avoids that doomed round-trip.
 export async function refreshAccessToken() {
   if (!_refreshToken) throw new Error("No stored session");
-  const { data } = await axios.post("/api/portal/auth/refresh", {
-    refresh_token: _refreshToken,
-  });
+  const data = await exchangeRefreshToken();
   setTokens(data.access_token, data.refresh_token);
   return data;
+}
+
+// Exchange the stored refresh token. The server rotates tokens atomically (single-use), and the
+// token lives in localStorage shared by every tab — so if another tab rotated it while this
+// request was in flight we get a 401 for the *old* token. In that case retry once with the token
+// now in storage instead of treating it as a logout.
+async function exchangeRefreshToken() {
+  const used = _refreshToken;
+  try {
+    return (await axios.post("/api/portal/auth/refresh", { refresh_token: used })).data;
+  } catch (e) {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (e.response?.status === 401 && stored && stored !== used) {
+      _refreshToken = stored;
+      return (await axios.post("/api/portal/auth/refresh", { refresh_token: stored })).data;
+    }
+    throw e;
+  }
+}
+
+// The current session's refresh token — sent with a password change so the server keeps this
+// session and signs out the account's other sessions.
+export function getRefreshToken() {
+  return _refreshToken;
 }
 
 export function registerLogoutHandler(fn) {
@@ -68,9 +90,7 @@ client.interceptors.response.use(
     original._retry = true;
     _refreshing = true;
     try {
-      const { data } = await axios.post("/api/portal/auth/refresh", {
-        refresh_token: _refreshToken,
-      });
+      const data = await exchangeRefreshToken();
       setTokens(data.access_token, data.refresh_token);
       _refreshQueue.forEach(({ resolve, config }) => {
         config.headers.Authorization = `Bearer ${data.access_token}`;

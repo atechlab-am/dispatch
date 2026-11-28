@@ -1,4 +1,4 @@
-import client from "./client.js";
+import client, { getRefreshToken } from "./client.js";
 
 export const getClientBySlug   = (slug)  => client.get(`/portal/slug/${slug}`).then(r => r.data);
 export const getPortalBrandingPublic = () => client.get("/portal-branding/public").then(r => r.data);
@@ -6,7 +6,9 @@ export const portalLogin        = (data)  => client.post("/portal/auth/login", d
 export const portalRefresh      = (data)  => client.post("/portal/auth/refresh", data).then(r => r.data);
 export const portalLogout       = ()      => client.post("/portal/auth/logout");
 export const portalMe           = ()      => client.get("/portal/auth/me").then(r => r.data);
-export const portalChangePassword = (data) => client.post("/portal/auth/change-password", data).then(r => r.data);
+// Sends this session's refresh token so the server keeps it and signs out the other sessions.
+export const portalChangePassword = (data) =>
+  client.post("/portal/auth/change-password", { ...data, refresh_token: getRefreshToken() }).then(r => r.data);
 
 export const listMyTickets      = ()      => client.get("/portal/tickets").then(r => r.data);
 export const getMyTicket        = (id)    => client.get(`/portal/tickets/${id}`).then(r => r.data);

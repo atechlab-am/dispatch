@@ -85,8 +85,13 @@ def refresh(request: Request, body: RefreshIn, db: Session = Depends(get_db)):
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
 
-    # Rotate — delete old, issue new
-    db.delete(record)
+    # Rotate — delete old, issue new. The DELETE is the atomic claim on the token: if a concurrent
+    # request already rotated it, zero rows match and this request is refused (instead of both
+    # requests minting a fresh refresh token from the same old one).
+    claimed = db.query(RefreshToken).filter(RefreshToken.id == record.id).delete()
+    if not claimed:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired refresh token")
     access = create_access_token(user.id)
     raw_refresh, expires_at = create_refresh_token(user.id)
     db.add(RefreshToken(

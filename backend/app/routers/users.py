@@ -1,11 +1,13 @@
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models.models import User, UserRole
+from ..models.models import RefreshToken, User, UserRole
 from ..schemas import UserOut
-from ..security import get_current_user, require_admin, hash_password
+from ..security import get_current_user, require_admin, hash_password, hash_token
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -28,6 +30,19 @@ class UserUpdateIn(BaseModel):
 class PasswordChangeIn(BaseModel):
     current_password: str
     new_password: str = Field(..., min_length=8, max_length=128)
+    # The caller's own refresh token, if sent, is kept so this session survives; every other
+    # session for the account is signed out.
+    refresh_token: Optional[str] = Field(None, max_length=256)
+
+
+def _revoke_refresh_tokens(db: Session, user_id: int, keep_token: Optional[str] = None) -> None:
+    """Sign a user out everywhere: delete their refresh tokens (optionally sparing one). Access
+    tokens already issued stay valid until they expire (30 min); a deactivated user is blocked
+    immediately because get_current_user re-checks `active`."""
+    q = db.query(RefreshToken).filter(RefreshToken.user_id == user_id)
+    if keep_token:
+        q = q.filter(RefreshToken.token_hash != hash_token(keep_token))
+    q.delete(synchronize_session=False)
 
 
 @router.get("", response_model=list[UserOut])
@@ -74,6 +89,7 @@ def change_own_password(
     if not verify_password(body.current_password, current_user.password_hash):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
     current_user.password_hash = hash_password(body.new_password)
+    _revoke_refresh_tokens(db, current_user.id, keep_token=body.refresh_token)
     db.commit()
 
 
@@ -109,9 +125,12 @@ def update_user(
     user.name = body.name
     user.email = body.email
     user.role = role
+    was_active = user.active
     user.active = body.active
     if body.password:
         user.password_hash = hash_password(body.password)
+    if body.password or (was_active and not body.active):
+        _revoke_refresh_tokens(db, user.id)
 
     db.commit()
     db.refresh(user)
@@ -130,4 +149,5 @@ def deactivate_user(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     user.active = False
+    _revoke_refresh_tokens(db, user.id)
     db.commit()

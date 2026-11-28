@@ -131,6 +131,7 @@
 - Role-based access: admin and technician
 - Admin-only controls are hidden from technicians (not just rejected): deleting invoices/tickets, recording or deleting payments, bulk mark-paid, and lead CSV export
 - Self-service password change; minimum 8-character passwords enforced
+- Changing a password (yourself, or an admin resetting it) signs the account out of its other sessions; deactivating a user signs them out everywhere. Refresh tokens are single-use
 
 ### Appearance (admin only)
 - Company-wide branding — company name, tagline, logo, favicon, primary/accent colors, sidebar dark/light style (New UI → Settings → ✦ Appearance)
