@@ -6,25 +6,18 @@
  * font) and read directly by every page's `brand` object.
  *
  * Corner radius follows the identical pattern: every structural element's
- * `borderRadius` in the .jsx files below references one of the three size
- * vars below directly (e.g. `borderRadius: "var(--dispatch-radius-md)"`)
- * instead of a hardcoded pixel number. To restyle either theme's corners,
- * edit the six values here — no .jsx file changes needed.
+ * `borderRadius` in the .jsx files references one of the three size vars
+ * below directly (e.g. `borderRadius: "var(--dispatch-radius-md)"`) instead
+ * of a hardcoded pixel number. To restyle corners, edit the three values
+ * here — no .jsx file changes needed.
  *
  * Pills, badges, dots, and avatars (border-radius: 50% or a fixed pill value
- * like 20px) are deliberately NOT wired to these vars — they keep their
- * literal radius in both themes, since a status pill or an avatar circle
- * should always be fully round regardless of theme.
+ * like 20px) are deliberately NOT wired to these vars — a status pill or an
+ * avatar circle should always be fully round.
  */
 
 :root {
   --dispatch-radius-sm: 6px;
   --dispatch-radius-md: 8px;
   --dispatch-radius-lg: 12px;
-}
-
-:root[data-theme="office"] {
-  --dispatch-radius-sm: 2px;
-  --dispatch-radius-md: 2px;
-  --dispatch-radius-lg: 2px;
 }

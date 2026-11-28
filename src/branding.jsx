@@ -14,22 +14,9 @@ const DEFAULTS = {
   sidebarDark:    true,     // sidebar style: dark=true, light=false
 };
 
-// "modern" = the app's existing card-based look (admin-configurable colors,
-// rounded corners). "office" = a fixed Microsoft/Office 365 palette matching
-// LoginPage.jsx (Segoe UI, #F3F2F1 canvas, sharp corners) — a personal
-// per-browser display preference, not shared company branding, so it lives in
-// localStorage rather than the server-side branding table.
-const THEME_STORAGE_KEY = "dispatch-theme-mode";
-
-const OFFICE_THEME_VARS = {
-  "--dispatch-bg":      "#F3F2F1",
-  "--dispatch-surface": "#FFFFFF",
-  "--dispatch-border":  "#E1DFDD",
-  "--dispatch-primary": "#2563EB",
-  "--dispatch-font":    "'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif",
-};
-
-const MODERN_THEME_VARS = {
+// Fixed page palette + font, applied as CSS vars (read by every page's `brand` object).
+// Corner radii live in theme.css.
+const THEME_VARS = {
   "--dispatch-bg":      "#F4F7FC",
   "--dispatch-surface": "#FFFFFF",
   "--dispatch-border":  "#D8E2F0",
@@ -37,35 +24,22 @@ const MODERN_THEME_VARS = {
   "--dispatch-font":    "'Inter', 'Segoe UI', system-ui, sans-serif",
 };
 
-export function applyThemeVars(mode) {
-  const vars = mode === "office" ? OFFICE_THEME_VARS : MODERN_THEME_VARS;
+// The removed Office UI toggle stored its choice under this key; clear it so it doesn't linger.
+const LEGACY_THEME_STORAGE_KEY = "dispatch-theme-mode";
+
+export function applyThemeVars() {
   const root = document.documentElement.style;
-  for (const [key, value] of Object.entries(vars)) root.setProperty(key, value);
-  // Drives theme.css's [data-theme="office"] --dispatch-radius-* overrides —
-  // inline styles can't be beaten by a normal stylesheet rule, so that file
-  // uses !important keyed off this attribute instead of the CSS vars above.
-  document.documentElement.setAttribute("data-theme", mode);
-}
-
-export function getStoredThemeMode() {
+  for (const [key, value] of Object.entries(THEME_VARS)) root.setProperty(key, value);
   try {
-    return localStorage.getItem(THEME_STORAGE_KEY) === "office" ? "office" : "modern";
+    localStorage.removeItem(LEGACY_THEME_STORAGE_KEY);
   } catch {
-    return "modern"; // localStorage unavailable (private browsing, tests, etc.)
-  }
-}
-
-export function setStoredThemeMode(mode) {
-  try {
-    localStorage.setItem(THEME_STORAGE_KEY, mode);
-  } catch {
-    /* ignore — falls back to session-only via React state */
+    /* localStorage unavailable (private browsing, tests, etc.) */
   }
 }
 
 // Apply immediately at module load, same rationale as applyFontColorVars
 // below: pages must never render with an undefined --dispatch-bg/surface/etc.
-applyThemeVars(getStoredThemeMode());
+applyThemeVars();
 
 function apiToBranding(data) {
   return {
@@ -132,7 +106,6 @@ export function useBranding() {
 
 export function BrandingProvider({ children }) {
   const [branding, setBranding] = useState(DEFAULTS);
-  const [themeMode, setThemeMode] = useState(getStoredThemeMode);
 
   useEffect(() => {
     getBranding()
@@ -148,10 +121,6 @@ export function BrandingProvider({ children }) {
     applyFontColorVars(branding);
   }, [branding.textColor, branding.mutedColor, branding.onColorText]);
 
-  useEffect(() => {
-    applyThemeVars(themeMode);
-  }, [themeMode]);
-
   // Live preview only — does not persist. Callers that need to persist call
   // save() explicitly (see BrandingSettingsPanel.jsx's handleSave).
   const update = (data) => {
@@ -163,16 +132,8 @@ export function BrandingProvider({ children }) {
     setBranding(apiToBranding(saved));
   };
 
-  const toggleThemeMode = () => {
-    setThemeMode(prev => {
-      const next = prev === "office" ? "modern" : "office";
-      setStoredThemeMode(next);
-      return next;
-    });
-  };
-
   return (
-    <BrandingContext.Provider value={{ ...branding, update, save, themeMode, toggleThemeMode }}>
+    <BrandingContext.Provider value={{ ...branding, update, save }}>
       {children}
     </BrandingContext.Provider>
   );

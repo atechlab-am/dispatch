@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.54.0] — 2026-11-27
+
+### Removed
+- Office UI theme and the topbar "Modern UI / Office UI" toggle. The app now has a single look
+  (the former Modern UI). Removed `themeMode` / `toggleThemeMode` from the branding context,
+  the Office palette and `[data-theme="office"]` radius overrides (`src/theme.css`), and the
+  Office-specific sidebar/topbar styling in `src/AppNew.jsx`. The stored `dispatch-theme-mode`
+  browser preference is ignored and cleared on load. The admin sidebar dark/light setting now
+  always applies. Earlier changelog entries describing the Office UI are left as history.
+
+## [1.53.0] — 2026-11-27
+
+### Changed
+- Navigation restructured: the sidebar is now Dashboard · Tickets · Clients · Billing · Documents ·
+  Reports (under Work / Customers / Finance / Files labels), with Docs and Settings pinned below.
+  Related views moved to a tab bar above each section's list pages (`src/SectionTabs.jsx`):
+  **Tickets** (Tickets · Schedule · Recurring), **Clients** (Clients · Leads · Portal — Portal
+  admin only), **Billing** (Invoices · Quotes · Projects). Tabs respect the existing
+  `scheduling` / `leads` / `quotes` feature flags. Routes are unchanged, so links and bookmarks
+  keep working; the sidebar item stays highlighted on detail pages (e.g. `/tickets/:id`), and the
+  tab bar is hidden on editor/detail pages.
+
+## [1.52.2] — 2026-11-27
+
+### Changed
+- `src/AppNew.jsx` — sidebar nav is now grouped under small section labels instead of one flat
+  list: **Work** (Dashboard, Tickets, Schedule, Recurring Tickets), **Customers** (Clients, Leads,
+  Portal), **Finance** (Invoices, Quotes, Projects), **Files** (Documents, Reports). Docs and
+  Settings stay pinned at the bottom. Feature flags and admin-only gating are unchanged; the
+  collapsed rail shows a thin divider between groups instead of labels. Routes are unchanged.
+
 ## [1.52.1] — 2026-11-27
 
 ### Security

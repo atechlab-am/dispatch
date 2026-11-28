@@ -25,6 +25,7 @@ import UpdateBanner from "./UpdateBanner.jsx";
 import NotificationBell from "./NotificationBell.jsx";
 import SuiteSwitcher from "./SuiteSwitcher.jsx";
 import GlobalSearch from "./GlobalSearch.jsx";
+import SectionTabs, { sectionFor, sectionForExact } from "./SectionTabs.jsx";
 
 // ─── Icon set (inline SVG helpers) ───────────────────────────────────────────
 const Icon = ({ d, size = 18, style = {} }) => (
@@ -52,7 +53,6 @@ const ICONS = {
   portal:    "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z",
   branding:  "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z",
   logout:    "M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4 M16 17l5-5-5-5 M21 12H9",
-  newUI:     "M4 12h16 M4 6h16 M4 18h7",
 };
 
 // ─── Shared style helpers ─────────────────────────────────────────────────────
@@ -130,40 +130,58 @@ export default function AppNew({
   TicketList, TicketEditor, TicketEditorRoute, NewTicketModal, RecurringPage,
 }) {
   const branding = useBranding();
-  const { themeMode, toggleThemeMode } = branding;
-  const isOffice = themeMode === "office";
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const [settingsTab, setSettingsTab] = useState("users");
 
   const primary    = branding.primaryColor;
   const accent     = branding.accentColor;
-  // Office UI always uses a flat white Fluent-style sidebar, overriding the
-  // admin-configurable dark/light sidebar setting — that setting is part of
-  // the Modern UI's own identity, not something Office mode blends with.
-  const dark       = isOffice ? false : branding.sidebarDark;
-  const sidebarBg  = isOffice ? "var(--dispatch-surface)" : dark ? "#0f172a" : "#f1f5f9";
-  const sidebarFg  = isOffice ? "var(--dispatch-text)" : dark ? "#ffffff"   : "#0f172a";
-  const sidebarMuted = isOffice ? "var(--dispatch-muted)" : dark ? "rgba(255,255,255,0.45)" : "rgba(15,23,42,0.4)";
-  const sidebarBorder = isOffice ? "var(--dispatch-border)" : dark ? "rgba(255,255,255,0.08)" : "rgba(15,23,42,0.08)";
+  const dark       = branding.sidebarDark;
+  const sidebarBg  = dark ? "#0f172a" : "#f1f5f9";
+  const sidebarFg  = dark ? "#ffffff"   : "#0f172a";
+  const sidebarMuted = dark ? "rgba(255,255,255,0.45)" : "rgba(15,23,42,0.4)";
+  const sidebarBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(15,23,42,0.08)";
   const collapseBtn  = dark ? { bg: "rgba(255,255,255,0.08)", fg: "rgba(255,255,255,0.6)" }
                              : { bg: "rgba(0,0,0,0.06)",       fg: "rgba(15,23,42,0.5)" };
 
   const isAdmin = user?.role === "admin";
 
-  const NAV = [
-    { path: "/",          label: "Dashboard",  icon: ICONS.home },
-    { path: "/tickets",   label: "Tickets",    icon: ICONS.tickets },
-    ...(features?.leads !== false ? [{ path: "/leads", label: "Leads", icon: ICONS.leads }] : []),
-    { path: "/clients",   label: "Clients",    icon: ICONS.clients },
-    { path: "/invoices",  label: "Invoices",   icon: ICONS.invoices },
-    ...(features?.quotes !== false ? [{ path: "/projects", label: "Projects", icon: ICONS.projects }] : []),
-    ...(features?.quotes !== false ? [{ path: "/quotes", label: "Quotes", icon: ICONS.quotes }] : []),
-    { path: "/recurring", label: "Recurring Tickets",  icon: ICONS.recurring },
-    ...(features?.scheduling !== false ? [{ path: "/schedule", label: "Schedule", icon: ICONS.schedule }] : []),
-    { path: "/documents", label: "Documents",  icon: ICONS.documents },
-    { path: "/reports",   label: "Reports",    icon: ICONS.reports },
-    ...(isAdmin ? [{ path: "/portal", label: "Portal",    icon: ICONS.portal }] : []),
+  // Sidebar sections. Related views are tabs on the section's list pages (SectionTabs)
+  // rather than separate sidebar items. Tabs hidden by feature flags / role are dropped.
+  const SECTIONS = [
+    { key: "tickets", label: "Tickets", icon: ICONS.tickets, tabs: [
+      { path: "/tickets", label: "Tickets" },
+      ...(features?.scheduling !== false ? [{ path: "/schedule", label: "Schedule" }] : []),
+      { path: "/recurring", label: "Recurring" },
+    ] },
+    { key: "clients", label: "Clients", icon: ICONS.clients, tabs: [
+      { path: "/clients", label: "Clients" },
+      ...(features?.leads !== false ? [{ path: "/leads", label: "Leads" }] : []),
+      ...(isAdmin ? [{ path: "/portal", label: "Portal" }] : []),
+    ] },
+    { key: "billing", label: "Billing", icon: ICONS.invoices, tabs: [
+      { path: "/invoices", label: "Invoices" },
+      ...(features?.quotes !== false ? [{ path: "/quotes", label: "Quotes" }] : []),
+      ...(features?.quotes !== false ? [{ path: "/projects", label: "Projects" }] : []),
+    ] },
+  ];
+  const section = (key) => SECTIONS.find(s => s.key === key);
+  const sectionNav = (key) => {
+    const s = section(key);
+    return { path: s.tabs[0].path, label: s.label, icon: s.icon, sectionKey: key };
+  };
+
+  const NAV_GROUPS = [
+    { label: "Work", items: [
+      { path: "/", label: "Dashboard", icon: ICONS.home },
+      sectionNav("tickets"),
+    ] },
+    { label: "Customers", items: [sectionNav("clients")] },
+    { label: "Finance", items: [sectionNav("billing")] },
+    { label: "Files", items: [
+      { path: "/documents", label: "Documents", icon: ICONS.documents },
+      { path: "/reports",   label: "Reports",    icon: ICONS.reports },
+    ] },
   ];
 
   const BOTTOM_NAV = [
@@ -197,6 +215,10 @@ export default function AppNew({
 
   const isActive = (path) =>
     path === "/" ? location.pathname === "/" : location.pathname.startsWith(path);
+  // Section items are active on any of their tab routes and detail routes (/tickets/:id).
+  const isNavActive = (n) =>
+    n.sectionKey ? sectionFor(location.pathname, SECTIONS)?.key === n.sectionKey : isActive(n.path);
+  const activeTabs = sectionForExact(location.pathname, SECTIONS)?.tabs;
 
   return (
     <div style={{ display: "flex", minHeight: "100vh", background: "var(--dispatch-bg)", fontFamily: "var(--dispatch-font)" }}>
@@ -206,7 +228,7 @@ export default function AppNew({
       <div style={{
         width: sidebarW, flexShrink: 0,
         background: sidebarBg,
-        borderRight: isOffice ? `1px solid ${sidebarBorder}` : "none",
+        borderRight: "none",
         display: "flex", flexDirection: "column",
         position: "sticky", top: 0, height: "100vh",
         transition: "width 0.2s ease",
@@ -239,8 +261,15 @@ export default function AppNew({
 
         {/* Main nav */}
         <nav style={{ flex: 1, padding: "10px 8px", overflowY: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
-          {NAV.map(n => (
-            <NavItem key={n.path} {...n} active={isActive(n.path)} onClick={(p) => navigate(p)} primary={accent} collapsed={collapsed} dark={dark} />
+          {NAV_GROUPS.map((g, gi) => (
+            <div key={g.label} role="group" aria-label={g.label} style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: gi === 0 ? 0 : 10 }}>
+              {collapsed
+                ? (gi > 0 && <div style={{ height: 1, background: sidebarBorder, margin: "0 8px 6px" }} />)
+                : <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: sidebarMuted, padding: "4px 10px 4px" }}>{g.label}</div>}
+              {g.items.map(n => (
+                <NavItem key={n.path} path={n.path} label={n.label} icon={n.icon} active={isNavActive(n)} onClick={(p) => navigate(p)} primary={accent} collapsed={collapsed} dark={dark} />
+              ))}
+            </div>
           ))}
         </nav>
 
@@ -270,7 +299,7 @@ export default function AppNew({
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
 
         {/* Top bar */}
-        <div style={{ background: "var(--dispatch-surface)", borderBottom: "1px solid var(--dispatch-border)", padding: "0 28px", height: 56, display: "flex", alignItems: "center", justifyContent: "space-between", position: "sticky", top: 0, zIndex: 40, boxShadow: isOffice ? "none" : "0 1px 3px rgba(0,0,0,0.05)" }}>
+        <div style={{ background: "var(--dispatch-surface)", borderBottom: "1px solid var(--dispatch-border)", padding: "0 28px", height: 56, display: "flex", alignItems: "center", justifyContent: "space-between", position: "sticky", top: 0, zIndex: 40, boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
           <div>
             <h1 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "var(--dispatch-text)" }}>{pageTitle}</h1>
           </div>
@@ -278,18 +307,10 @@ export default function AppNew({
             {features?.global_search !== false && <GlobalSearch navigate={navigate} />}
             {features?.notifications !== false && <NotificationBell user={user} navigate={navigate} />}
             <SuiteSwitcher apps={features?.suite_apps} />
-            <button
-              onClick={toggleThemeMode}
-              title={isOffice ? "Switch to Modern UI" : "Switch to Office UI"}
-              aria-label={isOffice ? "Switch to Modern UI" : "Switch to Office UI"}
-              style={{ display: "flex", alignItems: "center", gap: 6, background: "none", border: "1px solid var(--dispatch-border)", borderRadius: "var(--dispatch-radius-sm)", padding: "6px 12px", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", color: "var(--dispatch-muted)" }}>
-              <Icon d={ICONS.newUI} size={14} />
-              {isOffice ? "Office UI" : "Modern UI"}
-            </button>
             {location.pathname === "/tickets" && (
               <button
                 onClick={handleNew}
-                style={{ background: primary, color: "#fff", border: "none", borderRadius: "var(--dispatch-radius-sm)", padding: "8px 18px", fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", boxShadow: isOffice ? "none" : `0 2px 8px ${primary}44` }}>
+                style={{ background: primary, color: "#fff", border: "none", borderRadius: "var(--dispatch-radius-sm)", padding: "8px 18px", fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", boxShadow: `0 2px 8px ${primary}44` }}>
                 + New Ticket
               </button>
             )}
@@ -298,6 +319,7 @@ export default function AppNew({
 
         {/* Page content */}
         <div style={{ flex: 1, padding: 28, overflowY: "auto" }}>
+          <SectionTabs tabs={activeTabs} pathname={location.pathname} onNavigate={navigate} primary={primary} />
           <Routes>
             <Route path="/" element={
               <DashboardPage user={user} showToast={showToast} onSelectTicket={handleSelect} onNavigate={handleDashboardNav} features={features} />
