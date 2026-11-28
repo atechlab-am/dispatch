@@ -48,6 +48,8 @@ SUITE_SCOUT_URL: str = os.environ.get("SUITE_SCOUT_URL", "").rstrip("/")
 # Stripe — optional; leave all three blank to disable online payments entirely.
 # Keys come from the Stripe dashboard: Developers > API keys / Developers > Webhooks.
 STRIPE_SECRET_KEY: str = os.environ.get("STRIPE_SECRET_KEY", "")
+# ISO currency code used for Checkout sessions, and the only one the webhook will credit to an invoice.
+STRIPE_CURRENCY: str = (os.environ.get("STRIPE_CURRENCY", "cad") or "cad").strip().lower()
 STRIPE_PUBLISHABLE_KEY: str = os.environ.get("STRIPE_PUBLISHABLE_KEY", "")
 STRIPE_WEBHOOK_SECRET: str = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
 

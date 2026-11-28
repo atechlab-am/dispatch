@@ -64,8 +64,10 @@ def test_list_invoices_status_filter(client, admin_headers):
 
 
 def test_list_invoices_active_status_filter_excludes_paid_and_void(client, admin_headers):
-    r = client.post("/api/invoices", json={**INVOICE_BASE, "status": "Paid"}, headers=admin_headers)
+    r = client.post("/api/invoices", json={**INVOICE_BASE, "status": "Sent"}, headers=admin_headers)
     paid_id = r.json()["id"]
+    client.post(f"/api/invoices/{paid_id}/payments", headers=admin_headers, json={
+        "amount": float(r.json()["total"]), "method": "Cash", "note": "", "payment_date": "2026-06-10"})
     r = client.post("/api/invoices", json={**INVOICE_BASE, "status": "Void"}, headers=admin_headers)
     void_id = r.json()["id"]
     r = client.post("/api/invoices", json={**INVOICE_BASE, "status": "Sent"}, headers=admin_headers)
@@ -372,35 +374,28 @@ def test_detach_ticket_removes_lines_and_reverts_status(client, admin_headers):
     assert t["billing_status"] == "unbilled"
 
 
-def test_marking_invoice_paid_syncs_linked_tickets(client, admin_headers):
+def test_paying_an_invoice_in_full_syncs_linked_tickets(client, admin_headers):
     cid, tid = _make_ticket_with_client(client, admin_headers)
     inv = client.post("/api/invoices", json={**INVOICE_BASE, "client_id": cid, "tax_rate": 0, "lines": []}, headers=admin_headers).json()
     client.post(f"/api/invoices/{inv['id']}/tickets", json={"ticket_ids": [tid]}, headers=admin_headers)
-    # Mark invoice Paid via update
+    # Pay the invoice in full (Paid is reached by payments, not by editing the status)
     full = client.get(f"/api/invoices/{inv['id']}", headers=admin_headers).json()
-    payload = {k: full[k] for k in ["client_id", "client_name", "client_email", "client_address",
-        "issue_date", "due_date", "notes", "tax_rate"]}
-    payload["status"] = "Paid"
-    payload["lines"] = [{"description": l["description"], "qty": l["qty"],
-        "unit_price": l["unit_price"], "amount": l["amount"]} for l in full["lines"]]
-    r = client.put(f"/api/invoices/{inv['id']}", json=payload, headers=admin_headers)
-    assert r.status_code == 200
+    r = client.post(f"/api/invoices/{inv['id']}/payments", headers=admin_headers, json={
+        "amount": float(full["total"]), "method": "Cash", "note": "", "payment_date": "2026-06-10"})
+    assert r.status_code == 201, r.text
+    assert client.get(f"/api/invoices/{inv['id']}", headers=admin_headers).json()["status"] == "Paid"
     t = client.get(f"/api/tickets/{tid}", headers=admin_headers).json()
     assert t["billing_status"] == "paid"
     assert t["status"] == "Closed"   # paid work is fully done → Closed
 
 
-def test_marking_invoice_paid_attributes_ticket_audit_to_recording_user(client, admin_headers):
+def test_paying_an_invoice_attributes_ticket_audit_to_recording_user(client, admin_headers):
     cid, tid = _make_ticket_with_client(client, admin_headers)
     inv = client.post("/api/invoices", json={**INVOICE_BASE, "client_id": cid, "tax_rate": 0, "lines": []}, headers=admin_headers).json()
     client.post(f"/api/invoices/{inv['id']}/tickets", json={"ticket_ids": [tid]}, headers=admin_headers)
     full = client.get(f"/api/invoices/{inv['id']}", headers=admin_headers).json()
-    payload = {k: full[k] for k in ["client_id", "client_name", "client_email", "client_address",
-        "issue_date", "due_date", "notes", "tax_rate"]}
-    payload["status"] = "Paid"
-    payload["lines"] = [{"description": l["description"], "qty": l["qty"],
-        "unit_price": l["unit_price"], "amount": l["amount"]} for l in full["lines"]]
-    client.put(f"/api/invoices/{inv['id']}", json=payload, headers=admin_headers)
+    client.post(f"/api/invoices/{inv['id']}/payments", headers=admin_headers, json={
+        "amount": float(full["total"]), "method": "Cash", "note": "", "payment_date": "2026-06-10"})
 
     audit = client.get(f"/api/tickets/{tid}/audit", headers=admin_headers).json()
     status_entries = [e for e in audit if e["action"] == "status_changed" and e["new_value"] == "Closed"]

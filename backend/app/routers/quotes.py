@@ -17,6 +17,7 @@ from ..models.models import (
 from ..security import get_current_user
 from .. import email as mail
 from ..audit import write_audit
+from .invoices import _compute_totals, _line_amount   # shared exact-cents math; line amount = qty x unit price, server-side
 from .. import config
 from ..document_branding import get_document_branding, logo_html, render_template, TemplateRenderError
 
@@ -127,13 +128,6 @@ def _make_quote_id(db: Session) -> str:
     return next_id(db, Quote, "QUO")
 
 
-def _compute_totals(lines: list[QuoteLineIn], tax_rate: float):
-    subtotal = sum(l.amount for l in lines)
-    tax_amount = round(subtotal * tax_rate, 2)
-    total = round(subtotal + tax_amount, 2)
-    return round(subtotal, 2), tax_amount, total
-
-
 # ─── Routes ──────────────────────────────────────────────────────────────────
 
 @router.get("", response_model=QuotesPage)
@@ -191,7 +185,7 @@ def create_quote(
     db.add(q)
     db.flush()
     for l in body.lines:
-        db.add(QuoteLine(quote_id=q.id, description=l.description, item_type=l.item_type, qty=l.qty, unit_price=l.unit_price, amount=l.amount))
+        db.add(QuoteLine(quote_id=q.id, description=l.description, item_type=l.item_type, qty=l.qty, unit_price=l.unit_price, amount=_line_amount(l)))
     db.commit()
     db.refresh(q)
     return q
@@ -239,7 +233,7 @@ def update_quote(
     db.query(QuoteLine).filter(QuoteLine.quote_id == quote_id).delete()
     db.flush()
     for l in body.lines:
-        db.add(QuoteLine(quote_id=q.id, description=l.description, item_type=l.item_type, qty=l.qty, unit_price=l.unit_price, amount=l.amount))
+        db.add(QuoteLine(quote_id=q.id, description=l.description, item_type=l.item_type, qty=l.qty, unit_price=l.unit_price, amount=_line_amount(l)))
     db.commit()
     db.refresh(q)
     return q

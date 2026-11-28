@@ -149,8 +149,15 @@ def _make_invoice(client, admin_headers, *, due_date, status="Sent", client_name
         "tax_rate": 0,
         "lines": [{"description": "Work", "qty": 1, "unit_price": 100, "amount": 100}],
     }
+    pay_in_full = status == "Paid"
+    if pay_in_full:
+        body["status"] = "Sent"   # Paid is only reached by recording payments that cover the total
     r = client.post("/api/invoices", json=body, headers=admin_headers)
     assert r.status_code == 201
+    if pay_in_full:
+        pr = client.post(f"/api/invoices/{r.json()['id']}/payments", headers=admin_headers, json={
+            "amount": float(r.json()["total"]), "method": "Cash", "note": "", "payment_date": "2026-01-02"})
+        assert pr.status_code == 201
     return r.json()["id"]
 
 

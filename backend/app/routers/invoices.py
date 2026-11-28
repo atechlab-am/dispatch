@@ -1,5 +1,6 @@
 import html as html_lib
 from datetime import datetime, date, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..ids import next_id
-from ..models.models import Invoice, InvoiceLine, InvoicePayment, InvoiceStatus, User, Ticket, TicketStatus, ACTIVE_INVOICE_STATUSES
+from ..models.models import Client, Invoice, InvoiceLine, InvoicePayment, InvoiceStatus, User, Ticket, TicketStatus, ACTIVE_INVOICE_STATUSES
 from ..security import get_current_user, require_admin
 from .. import email as mail
 from ..audit import write_audit
@@ -128,11 +129,32 @@ def _make_invoice_id(db: Session) -> str:
     return next_id(db, Invoice, "INV")
 
 
+_CENT = Decimal("0.01")
+
+
+def _money(value) -> Decimal:
+    """Exact cents (half-up). Going through str() avoids binary-float artefacts like 0.1 + 0.2."""
+    return Decimal(str(value)).quantize(_CENT, rounding=ROUND_HALF_UP)
+
+
+def _line_amount(line) -> Decimal:
+    """A line's amount is always qty x unit price, computed here. The client-supplied `amount` is
+    ignored: totals used to be summed from it, so a tampered or stale value changed what was billed."""
+    return _money(Decimal(str(line.qty)) * Decimal(str(line.unit_price)))
+
+
 def _compute_totals(lines: list[InvoiceLineIn], tax_rate: float):
-    subtotal = sum(l.amount for l in lines)
-    tax_amount = round(subtotal * tax_rate, 2)
-    total = round(subtotal + tax_amount, 2)
-    return round(subtotal, 2), tax_amount, total
+    subtotal = sum((_line_amount(l) for l in lines), Decimal("0"))
+    tax_amount = _money(subtotal * Decimal(str(tax_rate)))
+    return float(subtotal), float(tax_amount), float(subtotal + tax_amount)
+
+
+def _paid_total(inv: Invoice) -> Decimal:
+    return sum((_money(p.amount) for p in inv.payments), Decimal("0"))
+
+
+def _balance(inv: Invoice) -> Decimal:
+    return _money(inv.total) - _paid_total(inv)
 
 
 def _sync_ticket_billing(inv: Invoice, db: Session, *, actor_id: Optional[int] = None, actor_label: str = "System") -> None:
@@ -160,6 +182,21 @@ def _sync_ticket_billing(inv: Invoice, db: Session, *, actor_id: Optional[int] =
         for t in inv.linked_tickets:
             if t.billing_status != "paid":
                 t.billing_status = "invoiced"
+    elif inv.status == InvoiceStatus.void:
+        # A voided invoice no longer bills its tickets: release the ones that were only "invoiced"
+        # by it (unless another live invoice still covers them) so they can be invoiced again.
+        from ..models.models import invoice_tickets
+        for t in inv.linked_tickets:
+            if t.billing_status != "invoiced":
+                continue
+            still_billed = (
+                db.query(Invoice.id)
+                .join(invoice_tickets, invoice_tickets.c.invoice_id == Invoice.id)
+                .filter(invoice_tickets.c.ticket_id == t.id, Invoice.id != inv.id, Invoice.status != InvoiceStatus.void)
+                .first()
+            )
+            if not still_billed:
+                t.billing_status = "unbilled"
 
 
 def _apply_payment_and_maybe_mark_paid(
@@ -173,8 +210,8 @@ def _apply_payment_and_maybe_mark_paid(
     """
     db.add(payment)
     db.flush()
-    paid = float(sum(float(px.amount) for px in inv.payments))
-    if paid >= float(inv.total):
+    db.refresh(inv)   # pick up the payment just flushed
+    if inv.status != InvoiceStatus.void and _paid_total(inv) >= _money(inv.total):
         inv.status = InvoiceStatus.paid
         _sync_ticket_billing(inv, db, actor_id=actor_id, actor_label=actor_label)
         if inv.created_by:
@@ -187,14 +224,63 @@ def _apply_payment_and_maybe_mark_paid(
 def _enrich(inv: Invoice) -> dict:
     """Return InvoiceOut dict with computed amount_paid, balance, and linked_tickets."""
     data = InvoiceOut.model_validate(inv).model_dump()
-    paid = float(sum(p.amount for p in inv.payments))
-    data["amount_paid"] = round(paid, 2)
-    data["balance"] = round(float(inv.total) - paid, 2)
+    data["amount_paid"] = float(_paid_total(inv))
+    data["balance"] = float(_balance(inv))
     data["linked_tickets"] = [
         {"id": t.id, "title": t.title, "status": t.status, "billing_status": t.billing_status}
         for t in inv.linked_tickets
     ]
     return data
+
+
+def _validate_refs(db: Session, client_id: Optional[int], ticket_id: Optional[str]) -> None:
+    """A dangling client/ticket id used to surface as a 500 (foreign-key violation)."""
+    if client_id is not None and not db.query(Client.id).filter(Client.id == client_id).first():
+        raise HTTPException(status_code=422, detail="Client not found")
+    if ticket_id and not db.query(Ticket.id).filter(Ticket.id == ticket_id).first():
+        raise HTTPException(status_code=422, detail="Ticket not found")
+
+
+def _check_status_change(inv: Invoice, new_status, new_total: Decimal) -> None:
+    """Status is mostly driven by payments, so the edit form can't just write any value.
+
+    - Paid is only allowed when the recorded payments already cover the (new) total — setting it by
+      hand would close the invoice's tickets and mark it settled with no money recorded. (A $0
+      invoice is covered by definition.)
+    - A Paid invoice can only be voided; to reopen it, delete the payment.
+    Draft <-> Sent and Void are free; a Void invoice can be reinstated as Draft/Sent."""
+    if new_status == inv.status:
+        return
+    if new_status == InvoiceStatus.paid:
+        if _paid_total(inv) < new_total:
+            raise HTTPException(status_code=400, detail="An invoice becomes Paid by recording payments that cover it, not by changing its status")
+        return
+    if inv.status == InvoiceStatus.paid and new_status != InvoiceStatus.void:
+        raise HTTPException(status_code=400, detail="A paid invoice can only be voided — delete a payment to reopen it")
+
+
+def _reconcile_payment_status(inv: Invoice, db: Session, *, actor_id: Optional[int], actor_label: str) -> None:
+    """Re-derive Paid / not-Paid after anything that changes the total or the payments, so an invoice
+    never stays 'Paid' while money is owed (e.g. a payment was deleted, or the lines were edited up)
+    and never stays 'Sent' once payments cover it."""
+    if inv.status == InvoiceStatus.void:
+        return
+    paid, total = _paid_total(inv), _money(inv.total)
+    if inv.status == InvoiceStatus.paid and paid < total:
+        inv.status = InvoiceStatus.sent
+        for t in inv.linked_tickets:
+            if t.billing_status == "paid":
+                t.billing_status = "invoiced"   # the money is owed again (the ticket's own workflow status is left alone)
+                write_audit(db, ticket_id=t.id, actor_id=actor_id, actor_label=actor_label,
+                            action="billing_changed", field="billing_status", old_value="paid", new_value="invoiced")
+        write_audit(db, invoice_id=inv.id, actor_id=actor_id, actor_label=actor_label,
+                    action="status_changed", field="status", old_value="Paid", new_value="Sent")
+    elif inv.status in (InvoiceStatus.draft, InvoiceStatus.sent) and paid > 0 and paid >= total:
+        old = inv.status.value if hasattr(inv.status, "value") else str(inv.status)
+        inv.status = InvoiceStatus.paid
+        _sync_ticket_billing(inv, db, actor_id=actor_id, actor_label=actor_label)
+        write_audit(db, invoice_id=inv.id, actor_id=actor_id, actor_label=actor_label,
+                    action="status_changed", field="status", old_value=old, new_value="Paid")
 
 
 # ─── Routes ──────────────────────────────────────────────────────────────────
@@ -224,7 +310,10 @@ def create_invoice(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    _validate_refs(db, body.client_id, body.ticket_id)
     subtotal, tax_amount, total = _compute_totals(body.lines, body.tax_rate)
+    if body.status == InvoiceStatus.paid and total > 0:
+        raise HTTPException(status_code=400, detail="An invoice becomes Paid by recording payments, not by creating it as Paid")
     now = datetime.now(timezone.utc)
     inv = Invoice(
         id=_make_invoice_id(db),
@@ -248,7 +337,7 @@ def create_invoice(
     db.add(inv)
     db.flush()
     for l in body.lines:
-        db.add(InvoiceLine(invoice_id=inv.id, description=l.description, qty=l.qty, unit_price=l.unit_price, amount=l.amount))
+        db.add(InvoiceLine(invoice_id=inv.id, description=l.description, qty=l.qty, unit_price=l.unit_price, amount=_line_amount(l)))
     db.commit()
     db.refresh(inv)
     return _enrich(inv)
@@ -314,8 +403,10 @@ def update_invoice(
     inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
     if not inv:
         raise HTTPException(status_code=404, detail="Invoice not found")
-
+    _validate_refs(db, body.client_id, body.ticket_id)
     subtotal, tax_amount, total = _compute_totals(body.lines, body.tax_rate)
+    _check_status_change(inv, body.status, _money(total))
+    old_status = inv.status
     inv.ticket_id = body.ticket_id
     inv.client_id = body.client_id
     inv.client_name = body.client_name
@@ -334,8 +425,15 @@ def update_invoice(
     db.query(InvoiceLine).filter(InvoiceLine.invoice_id == invoice_id).delete()
     db.flush()
     for l in body.lines:
-        db.add(InvoiceLine(invoice_id=inv.id, description=l.description, qty=l.qty, unit_price=l.unit_price, amount=l.amount))
+        db.add(InvoiceLine(invoice_id=inv.id, description=l.description, qty=l.qty, unit_price=l.unit_price, amount=_line_amount(l)))
+    db.flush()
+    db.refresh(inv)
+    if old_status != inv.status:
+        write_audit(db, invoice_id=inv.id, actor_id=current_user.id, actor_label=current_user.name,
+                    action="status_changed", field="status",
+                    old_value=str(getattr(old_status, "value", old_status)), new_value=str(getattr(inv.status, "value", inv.status)))
     _sync_ticket_billing(inv, db, actor_id=current_user.id, actor_label=current_user.name)
+    _reconcile_payment_status(inv, db, actor_id=current_user.id, actor_label=current_user.name)
     db.commit()
     db.refresh(inv)
     return _enrich(inv)
@@ -541,12 +639,21 @@ class MarkPaidIn(BaseModel):
 def mark_tickets_paid(
     body: MarkPaidIn,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    current_user: User = Depends(require_admin),
 ):
-    """Bulk-mark tickets as paid and close them (paid work is fully done)."""
-    db.query(Ticket).filter(Ticket.id.in_(body.ticket_ids)).update(
-        {"billing_status": "paid", "status": TicketStatus.closed}, synchronize_session=False
-    )
+    """Bulk-mark tickets as paid and close them (paid work is fully done). Each change is written to
+    the ticket's audit trail under the admin who did it (the old bulk UPDATE left no trace)."""
+    for t in db.query(Ticket).filter(Ticket.id.in_(body.ticket_ids)).all():
+        if t.billing_status != "paid":
+            write_audit(db, ticket_id=t.id, actor_id=current_user.id, actor_label=current_user.name,
+                        action="billing_changed", field="billing_status",
+                        old_value=str(t.billing_status), new_value="paid")
+            t.billing_status = "paid"
+        if t.status != TicketStatus.closed:
+            write_audit(db, ticket_id=t.id, actor_id=current_user.id, actor_label=current_user.name,
+                        action="status_changed", field="status",
+                        old_value=str(getattr(t.status, "value", t.status)), new_value=TicketStatus.closed.value)
+            t.status = TicketStatus.closed
     db.commit()
 
 
@@ -572,6 +679,11 @@ def record_payment(
         raise HTTPException(status_code=404, detail="Invoice not found")
     if inv.status == InvoiceStatus.void:
         raise HTTPException(status_code=400, detail="Cannot record payment on a voided invoice")
+    balance = _balance(inv)
+    if balance <= 0:
+        raise HTTPException(status_code=400, detail="This invoice has no balance due")
+    if _money(body.amount) > balance:
+        raise HTTPException(status_code=400, detail=f"Payment of ${_money(body.amount)} is more than the ${balance} balance due")
     p = InvoicePayment(
         invoice_id=invoice_id,
         amount=body.amount,
@@ -588,11 +700,17 @@ def record_payment(
 
 
 @router.delete("/payments/{payment_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_payment(payment_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+def delete_payment(payment_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_admin)):
     p = db.query(InvoicePayment).filter(InvoicePayment.id == payment_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Payment not found")
+    inv = p.invoice
+    write_audit(db, invoice_id=inv.id, actor_id=current_user.id, actor_label=current_user.name,
+                action="payment_deleted", field="payment", old_value=f"${_money(p.amount)} ({p.method or 'payment'})")
     db.delete(p)
+    db.flush()
+    db.refresh(inv)
+    _reconcile_payment_status(inv, db, actor_id=current_user.id, actor_label=current_user.name)   # Paid -> Sent if now short
     db.commit()
 
 

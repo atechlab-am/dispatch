@@ -160,6 +160,8 @@ def _checkout_completed_event(invoice_id, payment_intent="pi_test_123", amount_t
             "metadata": {"invoice_id": invoice_id},
             "payment_intent": payment_intent,
             "amount_total": amount_total,
+            "payment_status": "paid",
+            "currency": "cad",
         }},
     }
 
@@ -173,7 +175,7 @@ def test_webhook_requires_secret_configured(client, monkeypatch):
 def test_webhook_rejects_invalid_signature(client, monkeypatch):
     monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
     import stripe
-    with patch("stripe.Webhook.construct_event", side_effect=stripe.error.SignatureVerificationError("bad sig", "sig")):
+    with patch("stripe.Webhook.construct_event", side_effect=stripe.SignatureVerificationError("bad sig", "sig")):
         r = client.post("/api/payments/webhook", content=b"{}", headers={"stripe-signature": "bad"})
     assert r.status_code == 400
 
@@ -206,3 +208,141 @@ def test_webhook_is_idempotent_on_replay(client, admin_headers, paid_client_setu
     payments = client.get(f"/api/invoices/{paid_client_setup['invoice_id']}/payments", headers=admin_headers).json()
     matching = [p for p in payments if p.get("recorded_by") is None and p["method"] == "stripe"]
     assert len(matching) == 1
+
+
+# ─── Webhook hardening ────────────────────────────────────────────────────────
+
+def _post_event(client, event):
+    with patch("stripe.Webhook.construct_event", return_value=event):
+        return client.post("/api/payments/webhook", content=b"{}", headers={"stripe-signature": "sig"})
+
+
+def _payments(client, admin_headers, invoice_id):
+    return client.get(f"/api/invoices/{invoice_id}/payments", headers=admin_headers).json()
+
+
+def _event(invoice_id, intent, **session):
+    base = {"metadata": {"invoice_id": invoice_id}, "payment_intent": intent, "amount_total": 10000,
+            "payment_status": "paid", "currency": "cad"}
+    return {"type": session.pop("event_type", "checkout.session.completed"), "data": {"object": {**base, **session}}}
+
+
+def test_an_unpaid_checkout_session_is_not_credited_until_it_actually_pays(client, admin_headers, paid_client_setup, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    iid = paid_client_setup["invoice_id"]
+    # Completed but awaiting a delayed payment method (e.g. bank debit): no money yet
+    assert _post_event(client, _event(iid, "pi_delayed", payment_status="unpaid")).status_code == 200
+    assert _payments(client, admin_headers, iid) == []
+    assert client.get(f"/api/invoices/{iid}", headers=admin_headers).json()["status"] == "Sent"
+
+    # …and the later async confirmation credits it
+    assert _post_event(client, _event(iid, "pi_delayed", event_type="checkout.session.async_payment_succeeded")).status_code == 200
+    assert len(_payments(client, admin_headers, iid)) == 1
+    assert client.get(f"/api/invoices/{iid}", headers=admin_headers).json()["status"] == "Paid"
+
+
+def test_a_payment_in_the_wrong_currency_is_not_credited(client, admin_headers, paid_client_setup, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    iid = paid_client_setup["invoice_id"]
+    assert _post_event(client, _event(iid, "pi_usd", currency="usd")).status_code == 200
+    assert _payments(client, admin_headers, iid) == []
+
+
+def test_currency_is_configurable(client, admin_headers, paid_client_setup, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    monkeypatch.setattr(config, "STRIPE_CURRENCY", "usd")
+    iid = paid_client_setup["invoice_id"]
+    assert _post_event(client, _event(iid, "pi_usd_ok", currency="USD")).status_code == 200
+    assert len(_payments(client, admin_headers, iid)) == 1
+
+
+def test_an_overpayment_is_recorded_and_flagged_for_a_refund(client, admin_headers, paid_client_setup, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    iid = paid_client_setup["invoice_id"]
+    assert _post_event(client, _event(iid, "pi_over", amount_total=15000)).status_code == 200
+    pay = _payments(client, admin_headers, iid)
+    assert len(pay) == 1 and float(pay[0]["amount"]) == 150
+    assert "overpaid" in pay[0]["note"]
+    assert client.get(f"/api/invoices/{iid}", headers=admin_headers).json()["status"] == "Paid"
+    notes = client.get("/api/notifications", headers=admin_headers).json()
+    items = notes["items"] if isinstance(notes, dict) else notes
+    assert any("overpaid" in n["message"] and iid in n["message"] for n in items)
+
+
+def test_a_payment_on_a_voided_invoice_is_recorded_without_reviving_it(client, admin_headers, paid_client_setup, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    iid = paid_client_setup["invoice_id"]
+    inv = client.get(f"/api/invoices/{iid}", headers=admin_headers).json()
+    payload = {k: inv[k] for k in ["client_id", "client_name", "client_email", "client_address", "issue_date",
+                                    "due_date", "notes", "tax_rate"]}
+    payload.update(status="Void", lines=[{"description": l["description"], "qty": l["qty"], "unit_price": l["unit_price"],
+                                          "amount": l["amount"]} for l in inv["lines"]])
+    assert client.put(f"/api/invoices/{iid}", headers=admin_headers, json=payload).status_code == 200
+
+    assert _post_event(client, _event(iid, "pi_void")).status_code == 200
+    pay = _payments(client, admin_headers, iid)
+    assert len(pay) == 1 and "voided" in pay[0]["note"]                       # money taken is never silently dropped
+    assert client.get(f"/api/invoices/{iid}", headers=admin_headers).json()["status"] == "Void"
+
+
+def test_zero_amount_sessions_are_ignored(client, admin_headers, paid_client_setup, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    iid = paid_client_setup["invoice_id"]
+    assert _post_event(client, _event(iid, "pi_zero", amount_total=0)).status_code == 200
+    assert _payments(client, admin_headers, iid) == []
+
+
+def test_a_concurrent_duplicate_delivery_is_absorbed_by_the_unique_index(client, admin_headers, paid_client_setup, monkeypatch):
+    """Two deliveries of the same event can both pass the 'already recorded?' check; the unique
+    payment-intent index then rejects the second insert, which must not become a 500 (Stripe would retry)."""
+    from sqlalchemy.orm import Query
+    from app.models.models import InvoicePayment
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    iid = paid_client_setup["invoice_id"]
+    assert _post_event(client, _event(iid, "pi_race")).status_code == 200      # the "other" delivery got there first
+
+    real_first = Query.first
+
+    def blind_first(self):
+        if any(d.get("entity") is InvoicePayment for d in self.column_descriptions):
+            return None                                                         # this delivery's check misses it
+        return real_first(self)
+
+    monkeypatch.setattr(Query, "first", blind_first)
+    r = _post_event(client, _event(iid, "pi_race"))
+    monkeypatch.undo()
+    assert r.status_code == 200
+    assert len(_payments(client, admin_headers, iid)) == 1
+
+
+def test_bad_signature_is_a_400_with_the_current_exception_class(client, monkeypatch):
+    import stripe
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    assert hasattr(stripe, "SignatureVerificationError")
+    with patch("stripe.Webhook.construct_event", side_effect=stripe.SignatureVerificationError("bad", "sig")):
+        assert client.post("/api/payments/webhook", content=b"{}", headers={"stripe-signature": "x"}).status_code == 400
+
+
+# ─── Checkout: exact cents, configurable currency ─────────────────────────────
+
+def _checkout_kwargs(client, setup, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_SECRET_KEY", "sk_test_fake")
+    with patch("stripe.checkout.Session.create", return_value=_mock_stripe_session()) as mock_create:
+        r = client.post(f"/api/portal/invoices/{setup['invoice_id']}/checkout", headers=setup["portal_headers"])
+    assert r.status_code == 200, r.text
+    return mock_create.call_args.kwargs["line_items"][0]["price_data"]
+
+
+def test_checkout_uses_the_configured_currency(client, paid_client_setup, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_CURRENCY", "usd")
+    assert _checkout_kwargs(client, paid_client_setup, monkeypatch)["currency"] == "usd"
+
+
+def test_checkout_amount_is_the_exact_balance_in_cents(client, admin_headers, paid_client_setup, monkeypatch):
+    iid = paid_client_setup["invoice_id"]
+    inv = client.get(f"/api/invoices/{iid}", headers=admin_headers).json()
+    payload = {k: inv[k] for k in ["client_id", "client_name", "client_email", "client_address", "issue_date",
+                                    "due_date", "notes", "tax_rate", "status"]}
+    payload["lines"] = [{"description": "Odd cents", "qty": 1, "unit_price": 0.57, "amount": 0.57}]   # 0.57*100 = 56.99999…
+    assert client.put(f"/api/invoices/{iid}", headers=admin_headers, json=payload).status_code == 200
+    assert _checkout_kwargs(client, paid_client_setup, monkeypatch)["unit_amount"] == 57

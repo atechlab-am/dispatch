@@ -564,7 +564,10 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
       }
       setLive(saved);
       onSave(saved);
-    } catch { showToast("Failed to save invoice.", "err"); }
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      showToast(typeof detail === "string" ? detail : "Failed to save invoice.", "err");
+    }
     finally { setSaving(false); }
   };
 
@@ -670,7 +673,9 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
               <div>
                 <FieldLabel>Status</FieldLabel>
                 <select style={inp} value={form.status} onChange={e => up("status", e.target.value)}>
-                  {["Draft", "Sent", "Paid", "Void"].map(s => <option key={s}>{s}</option>)}
+                  {/* Paid is reached by recording payments that cover the total, so it's only listed when
+                      the invoice already is Paid (the server rejects setting it by hand). */}
+                  {["Draft", "Sent", ...(form.status === "Paid" ? ["Paid"] : []), "Void"].map(s => <option key={s}>{s}</option>)}
                 </select>
               </div>
               <div>

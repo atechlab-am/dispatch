@@ -490,8 +490,8 @@ def portal_create_checkout_session(
     if inv.status in (InvoiceStatus.paid, InvoiceStatus.void):
         raise HTTPException(status_code=400, detail="This invoice cannot be paid online")
 
-    paid = float(sum(p.amount for p in inv.payments))
-    balance = round(float(inv.total) - paid, 2)
+    from .invoices import _balance
+    balance = _balance(inv)   # exact cents (Decimal), not float
     if balance <= 0:
         raise HTTPException(status_code=400, detail="This invoice has no outstanding balance")
 
@@ -510,9 +510,9 @@ def portal_create_checkout_session(
         mode="payment",
         line_items=[{
             "price_data": {
-                "currency": "cad",
+                "currency": config.STRIPE_CURRENCY,
                 "product_data": {"name": f"Invoice {inv.id} balance due"},
-                "unit_amount": round(balance * 100),
+                "unit_amount": int(balance * 100),
             },
             "quantity": 1,
         }],

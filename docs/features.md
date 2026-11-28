@@ -55,6 +55,9 @@
 
 ### Invoices
 - Create invoices manually or directly from a ticket
+- Line amounts and totals are always computed on the server (qty × unit price, exact cents) — never taken from what the browser sends
+- **Paid comes from payments**: record payments (admin) and the invoice becomes Paid when they cover the total, closing its linked tickets. You can't set Paid by hand, a Paid invoice can only be voided, and deleting a payment reopens it. Payments larger than the balance are refused; voiding an invoice releases its tickets for re-invoicing
+- Online card payments (Stripe) are credited only once Stripe reports them paid, in the configured currency (`STRIPE_CURRENCY`); an overpayment or a payment after voiding is recorded and flagged so it can be refunded
 - Line items, tax presets, status tracking (Draft / Sent / Paid / Void) — list defaults to an **Active** view (Draft, Sent), one click away from "All"
 - PDF generation per invoice — logo, company name/website, colors, and footer text are customizable (Settings → Quote/Invoice PDFs, admin only), applied to both the PDF and the emailed version
 - **Recurring/retainer invoicing** — schedule an invoice to auto-generate on a daily/weekly/monthly/quarterly interval, with an optional auto-send toggle (admin only)

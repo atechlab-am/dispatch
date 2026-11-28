@@ -67,6 +67,7 @@ services:
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_CURRENCY: ${STRIPE_CURRENCY:-cad}
       PORTAL_URL: ${PORTAL_URL:-http://localhost}
       # Proxies in front of the backend (the bundled nginx = 1). Used to find the real client IP for
       # rate limiting. Add 1 for each extra reverse proxy / CDN / tunnel you put in front of nginx.

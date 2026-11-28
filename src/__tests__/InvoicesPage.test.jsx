@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { vi } from "vitest";
 import InvoicesPage, { InvoiceEditorRoute } from "../InvoicesPage.jsx";
@@ -34,7 +34,7 @@ vi.mock("../api/recurringInvoices.js", () => ({
   updateRecurringInvoice: vi.fn(), deleteRecurringInvoice: vi.fn(),
 }));
 
-import { getInvoice, listInvoices } from "../api/invoices.js";
+import { getInvoice, listInvoices, updateInvoice } from "../api/invoices.js";
 import { listRecurringInvoices } from "../api/recurringInvoices.js";
 
 const noop = () => {};
@@ -154,4 +154,61 @@ test("payments panel hides Record Payment from technicians", async () => {
   renderEditor(false);
   await screen.findByText("Payments");
   expect(screen.queryByText("+ Record Payment")).not.toBeInTheDocument();
+});
+
+
+// ─── Status select / save errors (server rules: Paid only via payments) ───────
+
+const INVOICE_42 = {
+  id: "INV-2026-00042", ticket_id: null, client_id: null, client_name: "Acme Corp",
+  client_email: "", client_address: "", status: "Draft", issue_date: "2026-06-01",
+  due_date: "", notes: "", tax_rate: 0, subtotal: 100, tax_amount: 0, total: 100,
+  amount_paid: 0, balance: 100, lines: [], linked_tickets: [],
+};
+
+function renderEditorWith(invoice, showToast = noop) {
+  getInvoice.mockResolvedValueOnce(invoice);
+  return render(
+    <MemoryRouter initialEntries={["/invoices/INV-2026-00042"]}>
+      <Routes>
+        <Route path="/invoices/:invoiceId" element={<InvoiceEditorRoute showToast={showToast} isAdmin />} />
+      </Routes>
+    </MemoryRouter>
+  );
+}
+
+const statusOptions = () => {
+  const select = screen.getByText("Status").parentElement.querySelector("select");
+  return [...select.querySelectorAll("option")].map(o => o.textContent);
+};
+
+test("the status select doesn't offer Paid for an unpaid invoice (Paid comes from recording payments)", async () => {
+  renderEditorWith({ ...INVOICE_42, status: "Sent" });
+  await screen.findByText("Invoice INV-2026-00042");
+  expect(statusOptions()).toEqual(["Draft", "Sent", "Void"]);
+});
+
+test("a Paid invoice still shows Paid as its current status", async () => {
+  renderEditorWith({ ...INVOICE_42, status: "Paid", amount_paid: 100, balance: 0 });
+  await screen.findByText("Invoice INV-2026-00042");
+  expect(statusOptions()).toEqual(["Draft", "Sent", "Paid", "Void"]);
+});
+
+test("a save the server refuses shows the server's reason, not a generic message", async () => {
+  updateInvoice.mockRejectedValueOnce({ response: { data: { detail: "A paid invoice can only be voided — delete a payment to reopen it" } } });
+  const showToast = vi.fn();
+  renderEditorWith({ ...INVOICE_42, status: "Paid", amount_paid: 100, balance: 0 }, showToast);
+  await screen.findByText("Invoice INV-2026-00042");
+  fireEvent.click(screen.getByRole("button", { name: /Save|Update/i }));
+  await waitFor(() => expect(showToast).toHaveBeenCalledWith(
+    "A paid invoice can only be voided — delete a payment to reopen it", "err"));
+});
+
+test("a non-string validation detail falls back to the generic message", async () => {
+  updateInvoice.mockRejectedValueOnce({ response: { data: { detail: [{ loc: ["body", "tax_rate"], msg: "bad" }] } } });
+  const showToast = vi.fn();
+  renderEditorWith(INVOICE_42, showToast);
+  await screen.findByText("Invoice INV-2026-00042");
+  fireEvent.click(screen.getByRole("button", { name: /Save|Update/i }));
+  await waitFor(() => expect(showToast).toHaveBeenCalledWith("Failed to save invoice.", "err"));
 });

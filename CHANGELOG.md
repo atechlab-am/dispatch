@@ -1,5 +1,45 @@
 # Changelog
 
+## [1.62.0] — 2026-11-28
+
+### Fixed — invoice correctness
+- **Totals no longer trust the client.** A line's amount is now always `qty × unit price`, computed on
+  the server; the `amount` the browser sent used to be summed straight into the invoice and quote
+  totals, so a stale or tampered value changed what was billed. All money maths is exact cents
+  (`Decimal`, half-up) instead of floats. This also fixed **recurring invoices, whose lines were built
+  without amounts and so came out at a $0 total**. Applies to invoices and quotes (shared helper).
+- **Paid is only reached through payments.** `PUT /api/invoices/{id}` could set any status, so an
+  invoice could be marked Paid — closing its tickets and notifying "paid in full" — with no money
+  recorded. Paid now needs recorded payments that cover the total (a $0 invoice counts); a Paid invoice
+  can only be voided; Draft ⇄ Sent and Void (and reinstating a void invoice) are unchanged. The invoice
+  editor no longer offers "Paid" for unpaid invoices and shows the server's reason when a save is refused.
+- **Payments keep the invoice consistent.**
+  - Deleting a payment on a Paid invoice reopens it (Paid → Sent) and puts its tickets back to
+    "invoiced"; editing a Paid invoice's total above what was paid does the same; lowering the total to
+    what's already been paid settles it. All of it is recorded in the audit trail.
+  - Manual payments over the balance (or on a settled invoice) are refused with a clear message.
+  - Voiding an invoice releases tickets it alone was billing, so they can be invoiced again.
+  - "Mark all tickets paid" now writes an audit entry per ticket under the admin who did it, and
+    skips tickets that are already paid.
+  - A dangling `client_id` / `ticket_id` is a 422 instead of a 500.
+
+### Fixed — Stripe
+- The webhook credits only sessions Stripe reports as **paid** (a completed session can still be awaiting
+  a delayed payment method; `checkout.session.async_payment_succeeded` credits those later), only in the
+  configured currency, and each payment intent at most once — a concurrent duplicate delivery that loses
+  the race on the unique index is absorbed instead of returning a 500 that Stripe would retry.
+- An overpayment, or a payment arriving after the invoice was voided, is still recorded (the money was
+  taken) but is flagged in the payment note and as a notification to the invoice's owner, so the excess
+  can be refunded.
+- Currency is no longer hard-coded: `STRIPE_CURRENCY` (default `cad`) for Checkout and for validating
+  the webhook. Checkout amounts use the exact balance in cents (no `0.57 × 100 = 56.99…`).
+- Uses `stripe.SignatureVerificationError` (the old `stripe.error` path is deprecated), and database work
+  in the webhook runs off the event loop.
+
+### Added
+- `backend/tests/test_invoice_integrity.py` (18), 9 Stripe tests in `test_payments.py`, and 4 invoice
+  editor tests.
+
 ## [1.61.0] — 2026-11-28
 
 ### Security — CSV formula injection
