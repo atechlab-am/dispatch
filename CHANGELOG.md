@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.55.0] — 2026-11-27
+
+### Fixed
+- Dashboard "My Active Tickets" listed tickets you *created*; it now lists active tickets
+  *assigned to you* (`backend/app/routers/dashboard.py`). "Recent Open" is now active tickets not
+  assigned to you.
+- Dashboard charts were built from the three capped lists on the page, so "Status Breakdown (All)"
+  never showed Resolved/Closed and both charts under-counted. The API now returns
+  `priority_counts` (active tickets) and `status_counts` (every ticket, incl. On Hold) computed
+  over all tickets, and the charts use them.
+- SLA Breached / SLA Warning click-through used a client-side date check that ignored paused SLA
+  clocks, so the list could disagree with the card. The API now returns `sla_breached_ids` /
+  `sla_warning_ids` and the filter uses them.
+
+### Changed
+- Dashboard layout (`src/DashboardPage.jsx`): headline row reduced to Active / Urgent / SLA
+  Breached / SLA Warning (Total and Resolved/Closed dropped from the page); actionable lists now
+  come before the charts; sections grouped as Work / Finance / Customers to match the sidebar;
+  grids are responsive (`auto-fit`) instead of fixed 6/2 columns.
+- Stat cards are real `<button>`s (keyboard reachable). A failed load shows an inline message
+  with Retry instead of a blank page. Data refetches every 2 minutes while the tab is visible.
+
 ## [1.54.0] — 2026-11-27
 
 ### Removed

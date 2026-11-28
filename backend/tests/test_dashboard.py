@@ -53,12 +53,20 @@ def test_dashboard_stats_values_are_non_negative(client, admin_headers):
         assert s["value"] >= 0
 
 
-def test_dashboard_my_active_only_mine(client, admin_headers):
-    """Tickets in my_active should be created by the logged-in user."""
-    r = client.get("/api/dashboard", headers=admin_headers)
+def test_dashboard_my_active_only_assigned_to_me(client, admin_headers):
+    """my_active = active tickets *assigned to* the logged-in user, not ones they created."""
     me = client.get("/api/auth/me", headers=admin_headers).json()
-    for t in r.json()["my_active"]:
-        assert t["created_by"] == me["id"]
+    assigned_id = _make_ticket(status="Open", assigned_to=me["id"], created_by=None)
+    created_only_id = _make_ticket(status="Open", assigned_to=None, created_by=me["id"])
+
+    data = client.get("/api/dashboard", headers=admin_headers).json()
+    mine = {t["id"] for t in data["my_active"]}
+    assert assigned_id in mine
+    assert created_only_id not in mine
+    assert all(t["assigned_to"] == me["id"] for t in data["my_active"])
+    # and the created-but-unassigned one falls into "recent open" instead
+    assert created_only_id in {t["id"] for t in data["recent_open"]}
+    assert assigned_id not in {t["id"] for t in data["recent_open"]}
 
 
 def test_dashboard_requires_auth(client):
@@ -156,3 +164,42 @@ def test_dashboard_lead_stats_empty_when_feature_disabled(client, admin_headers,
     assert data["lead_stats"] == []
     assert data["lead_pipeline"] == []
     assert data["leads_follow_up"] == []
+
+
+def test_dashboard_status_counts_cover_all_tickets(client, admin_headers):
+    """status_counts is computed over every ticket (incl. Resolved/Closed/On Hold),
+    not just the capped active lists the page renders."""
+    _make_ticket(status="Closed")
+    _make_ticket(status="On Hold")
+    data = client.get("/api/dashboard", headers=admin_headers).json()
+    counts = data["status_counts"]
+    assert set(counts) == {"Open", "In Progress", "Awaiting Client", "On Hold", "Resolved", "Closed"}
+    assert counts["Closed"] >= 1 and counts["On Hold"] >= 1
+    total_stat = next(s for s in data["stats"] if s["label"] == "Total Tickets")
+    assert sum(counts.values()) == total_stat["value"]
+
+
+def test_dashboard_priority_counts_active_only(client, admin_headers):
+    _make_ticket(status="Open", priority="Urgent")
+    _make_ticket(status="Closed", priority="Urgent")
+    data = client.get("/api/dashboard", headers=admin_headers).json()
+    pc = data["priority_counts"]
+    assert set(pc) == {"Urgent", "High", "Medium", "Low"}
+    urgent_stat = next(s for s in data["stats"] if s["label"] == "Urgent")
+    assert pc["Urgent"] == urgent_stat["value"]
+
+
+def test_dashboard_sla_ids_match_stat_cards_and_skip_paused(client, admin_headers):
+    now = datetime.now(timezone.utc)
+    breached_id = _make_ticket(status="Open", sla_resolution_due=now - timedelta(hours=3), sla_paused_at=None)
+    warning_id = _make_ticket(status="Open", sla_resolution_due=now + timedelta(minutes=30), sla_paused_at=None)
+    paused_id = _make_ticket(status="Awaiting Client", sla_resolution_due=now - timedelta(hours=3), sla_paused_at=now)
+
+    data = client.get("/api/dashboard", headers=admin_headers).json()
+    assert breached_id in data["sla_breached_ids"]
+    assert warning_id in data["sla_warning_ids"]
+    assert paused_id not in data["sla_breached_ids"]
+    breached_stat = next(s for s in data["stats"] if s["label"] == "SLA Breached")
+    warning_stat = next(s for s in data["stats"] if s["label"].startswith("SLA Warning"))
+    assert len(data["sla_breached_ids"]) == breached_stat["value"]
+    assert len(data["sla_warning_ids"]) == warning_stat["value"]

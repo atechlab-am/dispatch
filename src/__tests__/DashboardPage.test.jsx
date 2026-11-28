@@ -73,7 +73,7 @@ test("hides the funnel widget when funnel data is empty", async () => {
     </MemoryRouter>
   );
 
-  expect(await screen.findByText("Total Tickets")).toBeInTheDocument();
+  expect(await screen.findByText("Active")).toBeInTheDocument();
   expect(screen.queryByText("Quote → Ticket → Invoice")).not.toBeInTheDocument();
 });
 
@@ -92,7 +92,7 @@ test("hides the funnel widget when the quotes feature is disabled, even with fun
     </MemoryRouter>
   );
 
-  expect(await screen.findByText("Total Tickets")).toBeInTheDocument();
+  expect(await screen.findByText("Active")).toBeInTheDocument();
   expect(screen.queryByText("Quote → Ticket → Invoice")).not.toBeInTheDocument();
 });
 
@@ -148,7 +148,7 @@ test("hides the Leads section when there is no lead data", async () => {
     </MemoryRouter>
   );
 
-  await screen.findByText("Total Tickets");
+  await screen.findByText("Active");
   expect(screen.queryByText("Pipeline by Stage")).not.toBeInTheDocument();
 });
 
@@ -160,7 +160,7 @@ test("hides the Leads section when the leads feature is disabled, even with lead
     </MemoryRouter>
   );
 
-  await screen.findByText("Total Tickets");
+  await screen.findByText("Active");
   expect(screen.queryByText("Pipeline by Stage")).not.toBeInTheDocument();
 });
 
@@ -178,4 +178,64 @@ test("clicking a lead stat card navigates to /leads", async () => {
   await screen.findByText("Leads");
   fireEvent.click(screen.getByText("Total Leads"));
   expect(await screen.findByText("Leads Page")).toBeInTheDocument();
+});
+
+
+test("headline row shows only the four actionable counts, not lifetime totals", async () => {
+  getDashboard.mockResolvedValue(BASE_DATA);
+  render(<MemoryRouter><DashboardPage user={user} showToast={() => {}} features={{}} /></MemoryRouter>);
+  await screen.findByText("Active");
+  expect(screen.getByText("Urgent")).toBeInTheDocument();
+  expect(screen.getByText("SLA Breached")).toBeInTheDocument();
+  expect(screen.getByText("SLA Warning (< 2h)")).toBeInTheDocument();
+  expect(screen.queryByText("Total Tickets")).not.toBeInTheDocument();
+  expect(screen.queryByText("Resolved / Closed")).not.toBeInTheDocument();
+});
+
+test("charts render the server-provided counts, including Closed and On Hold", async () => {
+  getDashboard.mockResolvedValue({
+    ...BASE_DATA,
+    priority_counts: { Urgent: 7, High: 0, Medium: 0, Low: 0 },
+    status_counts: { Open: 1, "In Progress": 0, "Awaiting Client": 0, "On Hold": 4, Resolved: 0, Closed: 9 },
+  });
+  render(<MemoryRouter><DashboardPage user={user} showToast={() => {}} features={{}} /></MemoryRouter>);
+  await screen.findByText("Tickets by Status");
+  expect(screen.getByText("Closed")).toBeInTheDocument();
+  expect(screen.getByText("9")).toBeInTheDocument();
+  expect(screen.getByText("On Hold")).toBeInTheDocument();
+  expect(screen.getByText("7")).toBeInTheDocument();
+});
+
+test("shows an inline error with Retry when the dashboard fails to load", async () => {
+  getDashboard.mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce(BASE_DATA);
+  const showToast = vi.fn();
+  render(<MemoryRouter><DashboardPage user={user} showToast={showToast} features={{}} /></MemoryRouter>);
+  expect(await screen.findByText("Couldn't load the dashboard.")).toBeInTheDocument();
+  expect(showToast).toHaveBeenCalledWith("Failed to load dashboard.", "err");
+  fireEvent.click(screen.getByText("Retry"));
+  expect(await screen.findByText("Active")).toBeInTheDocument();
+});
+
+test("stat cards are real buttons (keyboard reachable) when clickable", async () => {
+  getDashboard.mockResolvedValue(BASE_DATA);
+  const onNavigate = vi.fn();
+  render(<MemoryRouter><DashboardPage user={user} showToast={() => {}} onNavigate={onNavigate} features={{}} /></MemoryRouter>);
+  const card = (await screen.findByText("SLA Breached")).closest("button");
+  expect(card).not.toBeNull();
+  fireEvent.click(card);
+  expect(onNavigate).toHaveBeenCalled();
+  const { quick } = onNavigate.mock.calls[0][0];
+  expect(quick.label).toBe("SLA Breached");
+  // The click-through filter uses the server's IDs, not a client-side date guess.
+  expect(quick.fn({ id: "T-1" })).toBe(false);
+});
+
+test("SLA Breached click-through filters by the server's breached IDs", async () => {
+  getDashboard.mockResolvedValue({ ...BASE_DATA, sla_breached_ids: ["T-1"], sla_warning_ids: ["T-2"] });
+  const onNavigate = vi.fn();
+  render(<MemoryRouter><DashboardPage user={user} showToast={() => {}} onNavigate={onNavigate} features={{}} /></MemoryRouter>);
+  fireEvent.click((await screen.findByText("SLA Breached")).closest("button"));
+  const { quick } = onNavigate.mock.calls[0][0];
+  expect(quick.fn({ id: "T-1" })).toBe(true);
+  expect(quick.fn({ id: "T-2" })).toBe(false);
 });

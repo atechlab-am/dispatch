@@ -37,9 +37,16 @@ class PipelineStage(BaseModel):
 class DashboardOut(BaseModel):
     stats: list[StatCard]
     funnel: list[FunnelStage]  # Quote -> Ticket -> Invoice workflow stage counts
-    my_active: list[TicketListItem]
+    my_active: list[TicketListItem]  # active tickets assigned to me
     sla_urgent: list[TicketListItem]  # breached or < 2h left on resolution
-    recent_open: list[TicketListItem]  # newest open tickets not assigned to me
+    recent_open: list[TicketListItem]  # newest active tickets not assigned to me
+    # Counts over ALL tickets (not just the capped lists above) so the charts are accurate.
+    priority_counts: dict[str, int] = {}  # active tickets by priority
+    status_counts: dict[str, int] = {}  # every ticket by status
+    # IDs behind the SLA stat cards, so a click-through shows exactly what the card counted
+    # (the server excludes paused SLA clocks; the browser can't tell).
+    sla_breached_ids: list[str] = []
+    sla_warning_ids: list[str] = []
     lead_stats: list[StatCard] = []
     lead_pipeline: list[PipelineStage] = []  # count per LeadStage, in pipeline order
     leads_follow_up: list[LeadOut] = []  # follow_up_scheduled leads, overdue first then soonest-due
@@ -79,7 +86,7 @@ def get_dashboard(
     ]
 
     my_active = sorted(
-        [t for t in active if t.created_by == current_user.id],
+        [t for t in active if t.assigned_to == current_user.id],
         key=lambda t: (
             {"Urgent": 0, "High": 1, "Medium": 2, "Low": 3}.get(t.priority, 9),
             t.created_at,
@@ -93,10 +100,19 @@ def get_dashboard(
     )
 
     recent_open = sorted(
-        [t for t in active if t.created_by != current_user.id],
+        [t for t in active if t.assigned_to != current_user.id],
         key=lambda t: t.created_at,
         reverse=True,
     )[:10]
+
+    priority_counts = {p: 0 for p in ("Urgent", "High", "Medium", "Low")}
+    for t in active:
+        if t.priority in priority_counts:
+            priority_counts[t.priority] += 1
+    status_counts = {s.value: 0 for s in TicketStatus}
+    for t in all_tickets:
+        if t.status in status_counts:
+            status_counts[t.status] += 1
 
     funnel: list[FunnelStage] = []
     if config.FEATURE_QUOTES:
@@ -144,6 +160,10 @@ def get_dashboard(
         my_active=my_active,
         sla_urgent=sla_urgent_tickets,
         recent_open=recent_open,
+        priority_counts=priority_counts,
+        status_counts=status_counts,
+        sla_breached_ids=[t.id for t in breached],
+        sla_warning_ids=[t.id for t in sla_warning],
         lead_stats=lead_stats,
         lead_pipeline=lead_pipeline,
         leads_follow_up=leads_follow_up,

@@ -14,7 +14,7 @@ const PRIORITY_COLOR = { Urgent: brand.danger, High: brand.amber, Medium: brand.
 const PRIORITY_BG    = { Urgent: "#fee2e2",     High: "#fef3c7",   Medium: "#dbeafe",  Low: "#f3f4f6" };
 const STATUS_COLOR   = {
   "Open": brand.blue, "In Progress": brand.amber,
-  "Awaiting Client": "#7c3aed", "Resolved": brand.success, "Closed": brand.muted,
+  "Awaiting Client": "#7c3aed", "On Hold": "#64748b", "Resolved": brand.success, "Closed": brand.muted,
 };
 
 function slaCountdown(dueIso, createdIso) {
@@ -52,15 +52,24 @@ function StatCard({ label, value, color, onClick }) {
     amber: { bg: "#fef3c7", text: brand.amber,    border: "#fcd34d" },
   }[color] || { bg: "#f3f4f6", text: brand.muted, border: brand.border };
 
+  const Tag = onClick ? "button" : "div";
   return (
-    <div onClick={onClick}
-      style={{ background: colors.bg, border: `1.5px solid ${colors.border}`, borderRadius: "var(--dispatch-radius-lg)", padding: "18px 20px", display: "flex", flexDirection: "column", gap: 4, cursor: onClick ? "pointer" : "default", transition: "filter 0.12s" }}
+    <Tag onClick={onClick} type={onClick ? "button" : undefined}
+      style={{ background: colors.bg, border: `1.5px solid ${colors.border}`, borderRadius: "var(--dispatch-radius-lg)", padding: "18px 20px", display: "flex", flexDirection: "column", gap: 4, cursor: onClick ? "pointer" : "default", textAlign: "left", fontFamily: "inherit", width: "100%" }}
       onMouseEnter={e => { if (onClick) e.currentTarget.style.filter = "brightness(0.95)"; }}
       onMouseLeave={e => { e.currentTarget.style.filter = "none"; }}
     >
       <div style={{ fontSize: 32, fontWeight: 800, color: colors.text, lineHeight: 1 }}>{value}</div>
       <div style={{ fontSize: 12, fontWeight: 600, color: colors.text, opacity: 0.8 }}>{label}</div>
       {onClick && <div style={{ fontSize: 10, color: colors.text, opacity: 0.5, marginTop: 2 }}>Click to view →</div>}
+    </Tag>
+  );
+}
+
+function GroupLabel({ children }) {
+  return (
+    <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: brand.muted, margin: "28px 0 12px" }}>
+      {children}
     </div>
   );
 }
@@ -135,9 +144,8 @@ function Section({ title, accent, children, empty, onViewAll }) {
 }
 
 // ─── Mini bar chart for priority breakdown ────────────────────────────────────
-function PriorityChart({ tickets }) {
-  const counts = { Urgent: 0, High: 0, Medium: 0, Low: 0 };
-  tickets.forEach(t => { if (counts[t.priority] !== undefined) counts[t.priority]++; });
+function PriorityChart({ counts: serverCounts = {} }) {
+  const counts = { Urgent: 0, High: 0, Medium: 0, Low: 0, ...serverCounts };
   const max = Math.max(...Object.values(counts), 1);
   return (
     <div style={{ display: "flex", gap: 12, alignItems: "flex-end", height: 80, padding: "0 4px" }}>
@@ -231,11 +239,10 @@ function LeadFollowUpRow({ lead, onSelect }) {
 
 const STAGE_LABEL = { new: "New", contacted: "Contacted", qualified: "Qualified", proposal: "Proposal", won: "Won", lost: "Lost" };
 
-function StatusChart({ tickets }) {
-  const statuses = ["Open", "In Progress", "Awaiting Client", "Resolved", "Closed"];
-  const counts = Object.fromEntries(statuses.map(s => [s, 0]));
-  tickets.forEach(t => { if (counts[t.status] !== undefined) counts[t.status]++; });
-  const total = tickets.length || 1;
+function StatusChart({ counts: serverCounts = {} }) {
+  const statuses = ["Open", "In Progress", "Awaiting Client", "On Hold", "Resolved", "Closed"];
+  const counts = Object.fromEntries(statuses.map(s => [s, serverCounts[s] ?? 0]));
+  const total = Object.values(counts).reduce((a, b) => a + b, 0) || 1;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       {statuses.filter(s => counts[s] > 0).map(s => (
@@ -258,22 +265,29 @@ export default function DashboardPage({ user, onSelectTicket, onNavigate, showTo
   const navigate = useNavigate();
   const [data,    setData]    = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error,   setError]   = useState(false);
   const [tick,    setTick]    = useState(0);
 
-  const load = useCallback(() => {
+  // `silent` = background refresh: keep showing the last good data and don't toast on failure.
+  const load = useCallback((silent = false) => {
     getDashboard()
-      .then(setData)
-      .catch(() => showToast("Failed to load dashboard.", "err"))
+      .then(d => { setData(d); setError(false); })
+      .catch(() => {
+        if (silent) return;
+        setError(true);
+        showToast("Failed to load dashboard.", "err");
+      })
       .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => { load(); }, [load]);
 
-  // Refresh countdown every 60s
+  // Re-render SLA countdowns every 60s; refetch the data every 2 min while the tab is visible.
   useEffect(() => {
-    const id = setInterval(() => setTick(t => t + 1), 60000);
-    return () => clearInterval(id);
-  }, []);
+    const countdown = setInterval(() => setTick(t => t + 1), 60000);
+    const refetch = setInterval(() => { if (!document.hidden) load(true); }, 120000);
+    return () => { clearInterval(countdown); clearInterval(refetch); };
+  }, [load]);
 
   if (loading) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", padding: "80px 0", color: brand.muted, fontSize: 14 }}>
@@ -281,10 +295,29 @@ export default function DashboardPage({ user, onSelectTicket, onNavigate, showTo
     </div>
   );
 
-  if (!data) return null;
+  if (!data) return (
+    <div style={{ padding: "80px 0", textAlign: "center", color: brand.muted, fontSize: 14 }}>
+      {error ? "Couldn't load the dashboard." : ""}
+      {error && (
+        <div style={{ marginTop: 12 }}>
+          <button onClick={() => { setLoading(true); load(); }} style={{ background: brand.blue, color: "#fff", border: "none", borderRadius: "var(--dispatch-radius-md)", padding: "8px 18px", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>
+            Retry
+          </button>
+        </div>
+      )}
+    </div>
+  );
 
-  const { stats, funnel, my_active, sla_urgent, recent_open, lead_stats = [], lead_pipeline = [], leads_follow_up = [] } = data;
-  const allTickets = [...new Map([...my_active, ...sla_urgent, ...recent_open].map(t => [t.id, t])).values()];
+  const {
+    stats, funnel, my_active, sla_urgent, recent_open,
+    priority_counts = {}, status_counts = {}, sla_breached_ids = [], sla_warning_ids = [],
+    lead_stats = [], lead_pipeline = [], leads_follow_up = [],
+  } = data;
+  // Lifetime totals aren't actionable; the headline row is the four "needs attention" counts.
+  const HEADLINE_STATS = ["Active", "Urgent", "SLA Breached", "SLA Warning (< 2h)"];
+  const headlineStats = stats.filter(s => HEADLINE_STATS.includes(s.label));
+  const breachedIds = new Set(sla_breached_ids);
+  const warningIds = new Set(sla_warning_ids);
 
   const nav = (label, quick) => onNavigate && onNavigate({ quick: quick ? { label, fn: quick } : null });
   const leadStatNav = {
@@ -300,15 +333,9 @@ export default function DashboardPage({ user, onSelectTicket, onNavigate, showTo
     "Active":             () => nav("Active", t => ACTIVE_STATUSES.has(t.status)),
     "Resolved / Closed":  () => nav("Resolved / Closed", t => t.status === "Resolved" || t.status === "Closed"),
     "Urgent":             () => nav("Urgent", t => t.priority === "Urgent"),
-    "SLA Breached":       () => nav("SLA Breached", t => {
-      if (!t.sla_resolution_due) return false;
-      return new Date(t.sla_resolution_due).getTime() < Date.now();
-    }),
-    "SLA Warning (< 2h)": () => nav("SLA Warning", t => {
-      if (!t.sla_resolution_due) return false;
-      const due = new Date(t.sla_resolution_due).getTime();
-      return due > Date.now() && due <= Date.now() + 2 * 3600000;
-    }),
+    // Filter by the server's IDs so the list matches the card (paused SLA clocks are excluded).
+    "SLA Breached":       () => nav("SLA Breached", t => breachedIds.has(t.id)),
+    "SLA Warning (< 2h)": () => nav("SLA Warning", t => warningIds.has(t.id)),
   };
 
   return (
@@ -323,40 +350,19 @@ export default function DashboardPage({ user, onSelectTicket, onNavigate, showTo
             {new Date().toLocaleDateString("en-CA", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
           </div>
         </div>
-        <button onClick={load} style={{ background: "none", border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-md)", padding: "6px 14px", fontSize: 12, color: brand.muted, cursor: "pointer", fontFamily: "inherit" }}>
+        <button onClick={() => load()} style={{ background: "none", border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-md)", padding: "6px 14px", fontSize: 12, color: brand.muted, cursor: "pointer", fontFamily: "inherit" }}>
           Refresh
         </button>
       </div>
 
-      {/* Stat cards */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 12, marginBottom: 24 }}>
-        {stats.map(s => <StatCard key={s.label} {...s} onClick={statNav[s.label]} />)}
+      {/* Headline counts */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 12, marginBottom: 24 }}>
+        {headlineStats.map(s => <StatCard key={s.label} {...s} onClick={statNav[s.label]} />)}
       </div>
 
-      {/* Quote -> Ticket -> Invoice funnel */}
-      {features?.quotes !== false && funnel?.length > 0 && <FunnelWidget stages={funnel} onNewProject={() => navigate("/projects")} />}
-
-      {/* Charts row */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 24 }}>
-        <div style={{ background: brand.surface, border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-lg)", padding: "16px 20px" }}>
-          <div style={{ fontWeight: 700, fontSize: 13, color: brand.text, marginBottom: 14 }}>Active Tickets by Priority</div>
-          <PriorityChart tickets={my_active.concat(recent_open)} />
-        </div>
-        <div style={{ background: brand.surface, border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-lg)", padding: "16px 20px" }}>
-          <div style={{ fontWeight: 700, fontSize: 13, color: brand.text, marginBottom: 14 }}>Status Breakdown (All)</div>
-          <StatusChart tickets={allTickets} />
-        </div>
-      </div>
-
-      {/* Ticket sections */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
-        {/* My active tickets */}
-        <Section title={`My Active Tickets (${my_active.length})`} accent={brand.blue}
-          empty="No active tickets assigned to you."
-          onViewAll={() => nav("My Active Tickets", t => ACTIVE_STATUSES.has(t.status))}>
-          {my_active.length > 0 && my_active.map(t => <TicketRow key={t.id} ticket={t} onSelect={onSelectTicket} />)}
-        </Section>
-
+      {/* Work: what needs attention now */}
+      <GroupLabel>Work</GroupLabel>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 16, marginBottom: 16 }}>
         {/* SLA at risk */}
         <Section
           title={`SLA at Risk (${sla_urgent.length})`}
@@ -365,12 +371,16 @@ export default function DashboardPage({ user, onSelectTicket, onNavigate, showTo
             return s?.breached;
           }) ? brand.danger : brand.amber}
           empty="No tickets with SLA warnings."
-          onViewAll={() => nav("SLA Breached", t => {
-            if (!t.sla_resolution_due) return false;
-            return new Date(t.sla_resolution_due).getTime() < Date.now() + 2 * 3600000;
-          })}
+          onViewAll={() => nav("SLA at Risk", t => breachedIds.has(t.id) || warningIds.has(t.id))}
         >
           {sla_urgent.length > 0 && sla_urgent.map(t => <TicketRow key={t.id} ticket={t} onSelect={onSelectTicket} />)}
+        </Section>
+
+        {/* My active tickets */}
+        <Section title={`My Active Tickets (${my_active.length})`} accent={brand.blue}
+          empty="No active tickets assigned to you."
+          onViewAll={() => nav("My Active Tickets", t => t.assigned_to === user?.id && ACTIVE_STATUSES.has(t.status))}>
+          {my_active.length > 0 && my_active.map(t => <TicketRow key={t.id} ticket={t} onSelect={onSelectTicket} />)}
         </Section>
       </div>
 
@@ -379,9 +389,9 @@ export default function DashboardPage({ user, onSelectTicket, onNavigate, showTo
         empty="No other open tickets."
         onViewAll={() => nav("Open Tickets", t => t.status === "Open")}>
         {recent_open.length > 0 && (
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 0 }}>
-            {recent_open.map((t, i) => (
-              <div key={t.id} style={{ borderRight: i % 2 === 0 ? `1px solid ${brand.border}` : "none" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 0 }}>
+            {recent_open.map(t => (
+              <div key={t.id} style={{ borderRight: `1px solid ${brand.border}` }}>
                 <TicketRow ticket={t} onSelect={onSelectTicket} />
               </div>
             ))}
@@ -389,16 +399,37 @@ export default function DashboardPage({ user, onSelectTicket, onNavigate, showTo
         )}
       </Section>
 
-      {/* Leads */}
+      {/* Charts (counts come from the server, over every ticket) */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16, marginTop: 16 }}>
+        <div style={{ background: brand.surface, border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-lg)", padding: "16px 20px" }}>
+          <div style={{ fontWeight: 700, fontSize: 13, color: brand.text, marginBottom: 14 }}>Active Tickets by Priority</div>
+          <PriorityChart counts={priority_counts} />
+        </div>
+        <div style={{ background: brand.surface, border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-lg)", padding: "16px 20px" }}>
+          <div style={{ fontWeight: 700, fontSize: 13, color: brand.text, marginBottom: 14 }}>Tickets by Status</div>
+          <StatusChart counts={status_counts} />
+        </div>
+      </div>
+
+      {/* Finance: Quote -> Ticket -> Invoice funnel */}
+      {features?.quotes !== false && funnel?.length > 0 && (
+        <>
+          <GroupLabel>Finance</GroupLabel>
+          <FunnelWidget stages={funnel} onNewProject={() => navigate("/projects")} />
+        </>
+      )}
+
+      {/* Customers: leads */}
       {features?.leads !== false && lead_stats.length > 0 && (
         <>
-          <div style={{ fontWeight: 800, fontSize: 16, color: brand.text, margin: "28px 0 12px" }}>Leads</div>
+          <GroupLabel>Customers</GroupLabel>
+          <div style={{ fontWeight: 800, fontSize: 16, color: brand.text, margin: "0 0 12px" }}>Leads</div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12, marginBottom: 20 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 12, marginBottom: 20 }}>
             {lead_stats.map(s => <StatCard key={s.label} {...s} onClick={leadStatNav[s.label]} />)}
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16 }}>
             <div style={{ background: brand.surface, border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-lg)", padding: "16px 20px" }}>
               <div style={{ fontWeight: 700, fontSize: 13, color: brand.text, marginBottom: 14 }}>Pipeline by Stage</div>
               <LeadPipelineChart stages={lead_pipeline} />

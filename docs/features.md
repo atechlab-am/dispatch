@@ -99,10 +99,12 @@
 - Ticket editor surfaces matched documents as a Playbook section
 
 ### Dashboard
-- Stat cards: total, active, resolved, urgent, SLA breached, SLA at risk
+- Headline cards: Active, Urgent, SLA Breached, SLA Warning (< 2h) — click one to open the matching filtered ticket list (the list uses the same tickets the card counted, paused SLA clocks excluded)
+- Laid out in the same groups as the sidebar: **Work** (SLA at Risk, My Active Tickets, Recent Open, priority/status charts), **Finance** (quote funnel), **Customers** (leads)
 - **Quote → Ticket → Invoice funnel** — stage counts (quotes approved, tickets created, invoices converted) shown as a compact widget, with a **+ New Project** button that opens the Projects page to kick off the workflow
-- Priority and status charts
-- My Active Tickets, SLA at Risk, Recent Open sections
+- Priority and status charts count every ticket (status chart includes On Hold, Resolved and Closed)
+- **My Active Tickets** = active tickets assigned to you; **Recent Open** = other active tickets (newest 10)
+- Refreshes itself every 2 minutes while the tab is visible; shows a Retry button if loading fails
 - **Leads section** (shown when `FEATURE_LEADS` is enabled) — stat cards (Total, Active, Won, Lost), a pipeline-by-stage chart (New → Contacted → Qualified → Proposal → Won/Lost), and a "Leads to Follow Up" list (leads with Follow-up scheduled checked, overdue ones sorted first) — all clicking through to the Leads page
 - All cards and sections are clickable and navigate to a filtered ticket list
 
