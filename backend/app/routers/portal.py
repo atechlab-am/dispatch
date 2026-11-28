@@ -41,6 +41,7 @@ class PortalUserOut(BaseModel):
     name: str
     active: bool
     must_change_password: bool = True
+    portal_slugs: list[str] = []   # portals this account belongs to; the SPA checks the URL against them
     model_config = {"from_attributes": True}
 
 
@@ -133,7 +134,6 @@ class ClientSlugOut(BaseModel):
     id: int
     name: str
     slug: str
-    member_ids: list[int] = []
     model_config = {"from_attributes": True}
 
 
@@ -144,11 +144,7 @@ def get_client_by_slug(request: Request, slug: str, db: Session = Depends(get_db
     client = db.query(Client).filter(Client.slug == slug).first()
     if not client:
         raise HTTPException(status_code=404, detail="Portal not found")
-    if client.company:
-        member_ids = [r.id for r in db.query(Client.id).filter(Client.company == client.company).all()]
-    else:
-        member_ids = [client.id]
-    return {**{c: getattr(client, c) for c in ("id", "name", "slug")}, "member_ids": member_ids}
+    return {c: getattr(client, c) for c in ("id", "name", "slug")}
 
 
 @router.post("/auth/login", response_model=TokenOut)
@@ -162,10 +158,7 @@ def portal_login(request: Request, body: PortalLoginIn, db: Session = Depends(ge
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
         # Include all members of the company group (slug is on primary, but portal users
         # may have client_id pointing to their own contact record within the group)
-        if slug_client.company:
-            client_id_filter = [r.id for r in db.query(Client.id).filter(Client.company == slug_client.company).all()]
-        else:
-            client_id_filter = [slug_client.id]
+        client_id_filter = _group_ids(db, slug_client)
 
     q = db.query(ClientPortalUser).filter(
         ClientPortalUser.email == body.email,
@@ -236,8 +229,10 @@ def portal_logout(
 
 
 @router.get("/auth/me", response_model=PortalUserOut)
-def portal_me(pu: ClientPortalUser = Depends(get_portal_user)):
-    return pu
+def portal_me(pu: ClientPortalUser = Depends(get_portal_user), db: Session = Depends(get_db)):
+    out = PortalUserOut.model_validate(pu)
+    out.portal_slugs = _group_slugs(db, _company_client_ids(db, pu))
+    return out
 
 
 @router.post("/auth/change-password", response_model=PortalUserOut)
@@ -267,6 +262,27 @@ VALID_TYPES = {"Incident", "Request", "Change Request"}
 VALID_PRIORITIES = {"Low", "Medium", "High", "Urgent"}
 
 
+def _group_ids(db: Session, client: Client) -> list[int]:
+    """The one definition of a portal tenant: every client record sharing this
+    record's company name, or just the record itself when it has none. Every
+    portal scoping decision goes through here so they cannot drift apart."""
+    company = (client.company or "").strip()
+    if not company:
+        return [client.id]
+    return [r.id for r in db.query(Client.id).filter(Client.company == client.company).all()]
+
+
+def _group_slugs(db: Session, client_ids: list[int]) -> list[str]:
+    # The slug lives on whichever client record(s) in the company actually have one set.
+    rows = (
+        db.query(Client.slug)
+        .filter(Client.id.in_(client_ids), Client.slug.isnot(None))
+        .order_by(Client.id)
+        .all()
+    )
+    return [r[0] for r in rows if r[0]]
+
+
 def _company_client_ids(db: Session, pu: ClientPortalUser) -> list[int]:
     """Return all client IDs in the same company group as the portal user's client.
     The portal user is always scoped to the primary record (lowest id with the slug),
@@ -274,10 +290,7 @@ def _company_client_ids(db: Session, pu: ClientPortalUser) -> list[int]:
     primary = db.query(Client).filter(Client.id == pu.client_id).first()
     if not primary:
         return [pu.client_id]
-    if primary.company:
-        siblings = db.query(Client.id).filter(Client.company == primary.company).all()
-        return [r.id for r in siblings]
-    return [pu.client_id]
+    return _group_ids(db, primary)
 
 
 @router.get("/tickets", response_model=list[PortalTicketListItem])
@@ -497,12 +510,8 @@ def portal_create_checkout_session(
 
     # The slug lives on whichever client record in the company actually has one set
     # (usually the primary/lowest-id record) — pu.client_id may be a secondary contact.
-    slug = (
-        db.query(Client.slug)
-        .filter(Client.id.in_(client_ids), Client.slug.isnot(None))
-        .scalar()
-        or ""
-    )
+    slugs = _group_slugs(db, client_ids)
+    slug = slugs[0] if slugs else ""
     return_url = f"{config.PORTAL_URL}/p/{slug}/invoices/{inv.id}"
 
     stripe.api_key = config.STRIPE_SECRET_KEY

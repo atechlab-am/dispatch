@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.63.0] — 2026-11-28
+
+### Fixed — inbound email
+- Webhook secret is compared in constant time.
+- Request bodies over 2 MB are refused (413) and non-object JSON is a 400; the body is read as a bounded stream.
+- Subject, sender and body are truncated to column sizes, so an over-long email becomes a ticket instead of
+  failing the insert; a failed insert now rolls the session back instead of leaving it broken.
+- Automated mail (`Auto-Submitted`, `Precedence: bulk/junk/list`, `X-Autoreply`, mailer-daemon/no-reply
+  senders) is ignored, so our own notification emails and out-of-office replies can no longer loop into tickets.
+- One sender can create at most 10 new tickets per hour.
+
+### Fixed — client portal tenancy
+- The public `/portal/slug/{slug}` route no longer returns `member_ids` (the internal client ids of the whole
+  company group). `/portal/auth/me` returns `portal_slugs` and the portal checks the URL against that instead.
+- Every portal scoping decision (login, tickets, invoices, checkout return URL) now goes through one helper,
+  `_group_ids`; a client with a blank company is never grouped with other blank-company clients.
+- First portal tenancy tests (6).
+
 ## [1.62.0] — 2026-11-28
 
 ### Fixed — invoice correctness

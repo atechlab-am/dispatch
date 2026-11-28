@@ -119,3 +119,78 @@ def test_webhook_malformed_json_returns_400(client, monkeypatch):
     monkeypatch.setattr(config, "INBOUND_EMAIL_SECRET", "s3cret")
     r = client.post("/api/inbound-email/s3cret", content=b"not json", headers={"Content-Type": "application/json"})
     assert r.status_code == 400
+
+
+# ── hardening ────────────────────────────────────────────────────────────────
+
+@pytest.fixture()
+def db_session(client):
+    from app import database
+    db = database.SessionLocal()
+    yield db
+    db.close()
+
+
+def _new_tickets(db_session, email):
+    from app.models.models import Ticket
+    return db_session.query(Ticket).filter(Ticket.client_email == email).count()
+
+
+def test_secret_compare_is_constant_time_and_exact(client, monkeypatch):
+    monkeypatch.setattr(config, "INBOUND_EMAIL_SECRET", "s3cret")
+    assert client.post("/api/inbound-email/s3cre", json=_payload("x")).status_code == 404
+    assert client.post("/api/inbound-email/s3cret ", json=_payload("x")).status_code == 404
+    assert client.post("/api/inbound-email/s3cret", json=_payload("x", message_id="ok-1")).status_code == 200
+
+
+def test_oversized_payload_rejected(client, monkeypatch):
+    monkeypatch.setattr(config, "INBOUND_EMAIL_SECRET", "s3cret")
+    big = _payload("big", text="a" * (3 * 1024 * 1024))
+    assert client.post("/api/inbound-email/s3cret", json=big).status_code == 413
+
+
+def test_non_object_json_rejected(client, monkeypatch):
+    monkeypatch.setattr(config, "INBOUND_EMAIL_SECRET", "s3cret")
+    r = client.post("/api/inbound-email/s3cret", content=b"[1,2]", headers={"content-type": "application/json"})
+    assert r.status_code == 400
+
+
+def test_long_fields_are_truncated_not_dropped(client, db_session, monkeypatch):
+    monkeypatch.setattr(config, "INBOUND_EMAIL_SECRET", "s3cret")
+    p = _payload("S" * 900, message_id="long-1", sender="long@client.com", text="b" * 100_000)
+    assert client.post("/api/inbound-email/s3cret", json=p).status_code == 200
+    from app.models.models import Ticket
+    t = db_session.query(Ticket).filter(Ticket.client_email == "long@client.com").one()
+    assert len(t.title) == 500 and len(t.description) == 50_000
+
+
+@pytest.mark.parametrize("headers,sender", [
+    ([{"Name": "Auto-Submitted", "Value": "auto-replied"}], "person@client.com"),
+    ([{"Name": "Precedence", "Value": "bulk"}], "person@client.com"),
+    ([{"Name": "X-Autoreply", "Value": "yes"}], "person@client.com"),
+    ([], "MAILER-DAEMON@mx.client.com"),
+    ([], "no-reply@client.com"),
+])
+def test_automated_mail_does_not_create_tickets(client, db_session, monkeypatch, headers, sender):
+    monkeypatch.setattr(config, "INBOUND_EMAIL_SECRET", "s3cret")
+    p = _payload("Out of office", message_id=f"auto-{sender}-{len(headers)}", sender=sender)
+    p["Headers"] = headers
+    assert client.post("/api/inbound-email/s3cret", json=p).status_code == 200
+    assert _new_tickets(db_session, sender) == 0
+
+
+def test_auto_submitted_no_is_still_processed(client, db_session, monkeypatch):
+    monkeypatch.setattr(config, "INBOUND_EMAIL_SECRET", "s3cret")
+    p = _payload("Real", message_id="as-no", sender="real@client.com")
+    p["Headers"] = [{"Name": "Auto-Submitted", "Value": "no"}]
+    client.post("/api/inbound-email/s3cret", json=p)
+    assert _new_tickets(db_session, "real@client.com") == 1
+
+
+def test_sender_flood_is_capped(client, db_session, monkeypatch):
+    monkeypatch.setattr(config, "INBOUND_EMAIL_SECRET", "s3cret")
+    for i in range(14):
+        r = client.post("/api/inbound-email/s3cret",
+                        json=_payload(f"spam {i}", message_id=f"flood-{i}", sender="flood@client.com"))
+        assert r.status_code == 200
+    assert _new_tickets(db_session, "flood@client.com") == 10

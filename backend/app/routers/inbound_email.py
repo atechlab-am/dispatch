@@ -7,11 +7,14 @@ with no auth. A shared secret embedded in the URL path is the sole gate
 does): a wrong or missing secret 404s rather than 401/403, so the endpoint's
 existence isn't even confirmable to someone probing the URL.
 """
+import hmac
+import json
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from .. import config
@@ -26,6 +29,36 @@ logger = logging.getLogger(__name__)
 
 TICKET_ID_RE = re.compile(r"\[(TKT-\d{4}-\d{5})\]")
 FROM_HEADER_RE = re.compile(r"<([^>]+)>")
+
+MAX_PAYLOAD_BYTES = 2 * 1024 * 1024   # Postmark caps inbound at 35 MB; text we keep is far smaller
+MAX_BODY_CHARS = 50_000
+MAX_NEW_TICKETS_PER_SENDER_PER_HOUR = 10
+_MACHINE_SENDER_RE = re.compile(r"^(mailer-daemon|postmaster|no-?reply|do-?not-?reply|bounce[s]?)(\+|@|$)", re.I)
+
+
+def _secret_ok(provided: str) -> bool:
+    expected = config.INBOUND_EMAIL_SECRET
+    return bool(expected) and hmac.compare_digest(provided.encode(), expected.encode())
+
+
+def _header(payload: dict, name: str) -> str:
+    for h in payload.get("Headers") or []:
+        if isinstance(h, dict) and str(h.get("Name", "")).lower() == name.lower():
+            return str(h.get("Value") or "")
+    return ""
+
+
+def _is_automated(payload: dict, sender_email: str) -> bool:
+    """Auto-replies, bounces and bulk mail must not become tickets: our own
+    notification emails come back this way and would otherwise loop."""
+    auto = _header(payload, "Auto-Submitted").strip().lower()
+    if auto and auto != "no":
+        return True
+    if _header(payload, "Precedence").strip().lower() in ("bulk", "junk", "list", "auto_reply"):
+        return True
+    if _header(payload, "X-Autoreply") or _header(payload, "X-Autorespond"):
+        return True
+    return bool(_MACHINE_SENDER_RE.match(sender_email.strip()))
 
 
 def _extract_sender(payload: dict) -> tuple[str, str]:
@@ -51,17 +84,28 @@ def _extract_body(payload: dict) -> str:
 
 @router.post("/{secret}")
 async def inbound_email_webhook(secret: str, request: Request, db: Session = Depends(get_db)):
-    if not config.INBOUND_EMAIL_SECRET or secret != config.INBOUND_EMAIL_SECRET:
+    if not _secret_ok(secret):
         raise HTTPException(status_code=404)
 
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_PAYLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Payload too large")
+    raw = b""
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > MAX_PAYLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Payload too large")
     try:
-        payload = await request.json()
+        payload = json.loads(raw)
     except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+    if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
 
     try:
         _handle_inbound_email(payload, db)
     except Exception:
+        db.rollback()   # leave the session usable; a failed flush would poison it
         # Log and swallow — Postmark expects 2xx or it will retry/dead-letter.
         # A malformed-but-parseable payload should never surface as a 5xx here.
         logger.exception("Failed to process inbound email payload")
@@ -77,8 +121,14 @@ def _handle_inbound_email(payload: dict, db: Session) -> None:
             return  # already processed this exact inbound message (webhook retry)
 
     sender_email, sender_name = _extract_sender(payload)
-    subject = payload.get("Subject") or ""
-    body = _extract_body(payload)
+    sender_email = sender_email[:255]
+    sender_name = sender_name[:255]
+    subject = str(payload.get("Subject") or "")[:500]
+    body = _extract_body(payload)[:MAX_BODY_CHARS]
+
+    if _is_automated(payload, sender_email):
+        logger.info("Ignoring automated inbound email from %s", sender_email)
+        return
 
     match = TICKET_ID_RE.search(subject)
     ticket = None
@@ -118,8 +168,16 @@ def _handle_inbound_email(payload: dict, db: Session) -> None:
     # No ticket ID in the subject, or the tagged ticket no longer exists — either
     # way, create a new ticket from the email rather than erroring (Postmark
     # expects 200; erroring here would just cause pointless retries).
-    ticket_id = _make_ticket_id(db)
     now = datetime.now(timezone.utc)
+    recent = db.query(func.count(Ticket.id)).filter(
+        Ticket.created_by.is_(None),
+        Ticket.client_email == sender_email,
+        Ticket.created_at >= now - timedelta(hours=1),
+    ).scalar()
+    if recent >= MAX_NEW_TICKETS_PER_SENDER_PER_HOUR:
+        logger.warning("Inbound email flood from %s; dropping", sender_email)
+        return
+    ticket_id = _make_ticket_id(db)
     sla_response, sla_resolution = _sla_deadlines(TicketPriority.medium.value, now)
     new_ticket = Ticket(
         id=ticket_id,

@@ -1063,10 +1063,9 @@ function SlugPortal() {
     // any authed endpoint — on a fresh page load the in-memory access token
     // is always empty, so calling portalMe() first would always 401 once.
     refreshAccessToken()
-      .then(() => Promise.all([portalMe(), getClientBySlug(slug)]))
-      .then(([me, clientInfo]) => {
-        const allowed = clientInfo.member_ids?.length ? clientInfo.member_ids : [clientInfo.id];
-        if (!allowed.includes(me.client_id)) {
+      .then(() => portalMe())
+      .then(me => {
+        if (!me.portal_slugs?.includes(slug)) {
           clearTokens();
           setChecking(false);
           return;
