@@ -1,4 +1,6 @@
+import logging
 import os
+import signal
 import threading
 from datetime import datetime, timezone
 from typing import Optional
@@ -8,11 +10,14 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from ..joblock import job_lock
 from ..models.models import BackupRun, User
 from ..ratelimit import limiter
 from ..security import require_admin, verify_password
 from .. import backup as backup_module
 from .. import config
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/backups", tags=["backups"])
 
@@ -60,16 +65,27 @@ def list_backup_runs(
 
 
 def _run_manual_backup_in_background(run_id: int):
+    """Runs the backup and *always* records an outcome: a crash anywhere in here marks the run failed
+    rather than leaving it "running" forever. Holds the same cluster-wide "backup" lock as the
+    scheduled backup, so the two can't run at once (they'd race on the same archive name)."""
     from ..database import SessionLocal
     with SessionLocal() as db:
         run = db.query(BackupRun).filter(BackupRun.id == run_id).first()
         if not run:
             return
-        result = backup_module.run_backup()
+        try:
+            with job_lock("backup") as got:
+                if got:
+                    result = backup_module.run_backup()
+                else:
+                    result = backup_module.BackupResult(success=False, error="Another backup is already running.")
+        except Exception as e:
+            logger.exception("Manual backup crashed")
+            result = backup_module.BackupResult(success=False, error=f"Backup crashed: {e}")
         run.status = "success" if result.success else "failed"
         run.filename = result.filename
         run.size_bytes = result.size_bytes
-        run.error = result.error
+        run.error = result.error or ""
         run.finished_at = datetime.now(timezone.utc)
         db.commit()
 
@@ -82,6 +98,10 @@ def trigger_backup(
     """Starts a backup in the background and returns immediately — a full DB
     dump can take a while. Poll GET /backups for the run's outcome."""
     _require_enabled()
+    from ..tasks import fail_orphaned_backup_runs
+    fail_orphaned_backup_runs()  # an orphan left by a crash would otherwise block this as "already running"
+    if db.query(BackupRun).filter(BackupRun.status == "running").first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A backup is already running.")
     run = BackupRun(status="running", triggered_by="manual")
     db.add(run)
     db.commit()
@@ -97,6 +117,25 @@ def list_available_backups(_: User = Depends(require_admin)):
     unlike GET /backups which only reads local history)."""
     _require_enabled()
     return backup_module.list_backups()
+
+
+def _parent_is_gunicorn() -> bool:
+    try:
+        with open(f"/proc/{os.getppid()}/cmdline", "rb") as f:
+            return b"gunicorn" in f.read()
+    except OSError:
+        return False
+
+
+def _restart_server() -> None:
+    """After a restore, restart the *whole* server. Exiting only this worker left the other workers
+    serving from state loaded before the database was replaced. Under gunicorn, SIGTERM to the
+    master stops every worker gracefully and the container's restart policy brings it back up
+    (re-running migrations against the restored data); anywhere else, just exit this process."""
+    if _parent_is_gunicorn():
+        os.kill(os.getppid(), signal.SIGTERM)
+    else:
+        os._exit(0)
 
 
 class RestoreIn(BaseModel):
@@ -125,7 +164,4 @@ def restore_from_backup(
 
     backup_module.restore_backup(body.filename)
 
-    def _exit_soon():
-        os._exit(0)
-
-    threading.Timer(1.0, _exit_soon).start()
+    threading.Timer(1.0, _restart_server).start()

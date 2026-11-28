@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.60.1] — 2026-11-28
+
+### Fixed
+- **Backups stuck in "running".** A backup interrupted by a crash or restart left its history row
+  "running" forever. Manual and scheduled backups now always record an outcome (a crash inside the
+  backup marks it failed with the reason), and orphans are cleaned up: a running backup holds the
+  cluster-wide `backup` lock, so at startup — and before a manual backup — if the lock is free every
+  "running" row is an orphan and is marked failed ("Interrupted: the server restarted or crashed…").
+  (On SQLite, which has no cross-process lock, only rows older than 6 h are treated as dead.)
+- **Manual and scheduled backups could run at the same time** (and collide on the archive name). Manual
+  backups now take the same lock; "Backup now" while one is already running returns 409.
+- **Restore left the other workers on stale state.** After a restore only the worker that handled the
+  request exited. It now SIGTERMs the gunicorn master so every worker stops and the container's restart
+  policy brings the whole server back up (re-running migrations on the restored data). Verified on the
+  Docker stack: the container restarted and came back healthy. Outside gunicorn it still just exits.
+- **One bad recurring row stopped the rest.** An exception while creating one recurring ticket or
+  invoice aborted the whole run, so every later schedule in that run was skipped (and retried the same
+  failing row first on the next run). Each row is now isolated: it is rolled back (no half-written
+  ticket, no burned number), logged, and the others still fire. The same per-ticket isolation applies
+  to SLA-breach notifications, which now commit one ticket at a time.
+
+### Added
+- `backend/tests/test_job_hardening.py` (13 tests).
+
 ## [1.60.0] — 2026-11-28
 
 ### Fixed — duplicate ticket / invoice numbers

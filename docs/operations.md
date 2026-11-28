@@ -54,6 +54,10 @@ job at a time (a PostgreSQL advisory lock), so nothing is created or sent twice.
 run when there's been no successful backup in the last `BACKUP_INTERVAL_HOURS` (checked every 15
 minutes, so a restart doesn't delay them; a failure is retried after 30 minutes).
 
+A backup that was interrupted (crash, restart) is marked failed at the next startup, and "Backup now"
+while another backup is running is refused. After a restore the whole server restarts (all workers),
+so expect a short outage and a fresh login.
+
 ## Logs
 
 ```bash

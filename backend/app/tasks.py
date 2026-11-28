@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 BACKUP_CHECK_SECONDS = 900          # how often the backup loop checks whether a backup is due
 BACKUP_RETRY_MINUTES = 30           # after a failed attempt, wait at least this long before retrying
+STALE_BACKUP_HOURS = 6              # SQLite only: a "running" backup older than this is presumed dead
 
 
 async def _run_job(name: str, fn) -> bool:
@@ -57,9 +58,7 @@ async def recurring_ticket_loop():
 
 def _fire_due_recurring():
     from .database import SessionLocal
-    from .models.models import RecurringTicket, Ticket
-    from .routers.tickets import _make_ticket_id, _sla_deadlines, _client_sla_tier
-    from .audit import write_audit
+    from .models.models import RecurringTicket
 
     now = datetime.now(timezone.utc)
     with SessionLocal() as db:
@@ -69,40 +68,55 @@ def _fire_due_recurring():
         ).all()
 
         for r in due:
-            ticket_id = _make_ticket_id(db)
-            tier = _client_sla_tier(db, r.client_id)
-            sla_r, sla_res = _sla_deadlines(r.priority.value if hasattr(r.priority, "value") else r.priority, now, tier)
-            ticket = Ticket(
-                id=ticket_id,
-                client_id=r.client_id,
-                assigned_to=r.assigned_to,
-                ticket_type=r.ticket_type,
-                status="Open",
-                priority=r.priority,
-                client_type=r.client_type,
-                client_name=r.client_name,
-                client_email=r.client_email,
-                client_phone=r.client_phone,
-                client_address=r.client_address,
-                title=r.title,
-                description=r.description,
-                internal_notes=r.internal_notes,
-                travel_fee=r.travel_fee,
-                created_by=r.created_by,
-                sla_response_due=sla_r,
-                sla_resolution_due=sla_res,
-            )
-            db.add(ticket)
-            db.flush()
-            write_audit(db, ticket_id=ticket_id, actor_id=None, actor_label="System (recurring)", action="created")
+            rid, rname = r.id, r.name
+            try:
+                _fire_recurring_ticket(db, r, now)
+            except Exception:
+                # One bad row (deleted client, bad data…) must not stop the others from firing.
+                db.rollback()
+                logger.exception("Recurring ticket %s (%s) failed; skipping it this run", rid, rname)
 
-            r.last_ticket_id = ticket_id
-            r.next_run = next_run_after(
-                r.interval.value if hasattr(r.interval, "value") else r.interval,
-                now,
-            )
-            db.commit()
-            logger.info("Recurring ticket fired: %s → %s", r.name, ticket_id)
+
+def _fire_recurring_ticket(db, r, now):
+    """Create one ticket from recurring template `r` and move its next_run on (one commit)."""
+    from .models.models import Ticket
+    from .routers.tickets import _make_ticket_id, _sla_deadlines, _client_sla_tier
+    from .audit import write_audit
+
+    ticket_id = _make_ticket_id(db)
+    tier = _client_sla_tier(db, r.client_id)
+    sla_r, sla_res = _sla_deadlines(r.priority.value if hasattr(r.priority, "value") else r.priority, now, tier)
+    ticket = Ticket(
+        id=ticket_id,
+        client_id=r.client_id,
+        assigned_to=r.assigned_to,
+        ticket_type=r.ticket_type,
+        status="Open",
+        priority=r.priority,
+        client_type=r.client_type,
+        client_name=r.client_name,
+        client_email=r.client_email,
+        client_phone=r.client_phone,
+        client_address=r.client_address,
+        title=r.title,
+        description=r.description,
+        internal_notes=r.internal_notes,
+        travel_fee=r.travel_fee,
+        created_by=r.created_by,
+        sla_response_due=sla_r,
+        sla_resolution_due=sla_res,
+    )
+    db.add(ticket)
+    db.flush()
+    write_audit(db, ticket_id=ticket_id, actor_id=None, actor_label="System (recurring)", action="created")
+
+    r.last_ticket_id = ticket_id
+    r.next_run = next_run_after(
+        r.interval.value if hasattr(r.interval, "value") else r.interval,
+        now,
+    )
+    db.commit()
+    logger.info("Recurring ticket fired: %s → %s", r.name, ticket_id)
 
 
 async def recurring_invoice_loop():
@@ -117,9 +131,7 @@ async def recurring_invoice_loop():
 
 def _fire_due_recurring_invoices():
     from .database import SessionLocal
-    from .models.models import RecurringInvoice, Invoice, InvoiceLine
-    from .routers.invoices import _make_invoice_id, _compute_totals, _send_invoice_email, InvoiceLineIn
-    from .audit import write_audit
+    from .models.models import RecurringInvoice
 
     now = datetime.now(timezone.utc)
     with SessionLocal() as db:
@@ -129,54 +141,70 @@ def _fire_due_recurring_invoices():
         ).all()
 
         for r in due:
-            invoice_id = _make_invoice_id(db)
-            month_label = now.strftime("%B %Y")
-            lines = [
-                InvoiceLineIn(
-                    description=l.description.replace("{month}", month_label),
-                    qty=float(l.qty),
-                    unit_price=float(l.unit_price),
-                )
-                for l in r.lines
-            ]
-            subtotal, tax_amount, total = _compute_totals(lines, float(r.tax_rate))
-            invoice = Invoice(
-                id=invoice_id,
-                client_id=r.client_id,
-                client_name=r.client_name,
-                client_email=r.client_email,
-                client_address=r.client_address,
-                tax_rate=r.tax_rate,
-                subtotal=subtotal,
-                tax_amount=tax_amount,
-                total=total,
-                notes=r.notes,
-                created_by=r.created_by,
-            )
-            db.add(invoice)
-            db.flush()
-            for l in lines:
-                db.add(InvoiceLine(
-                    invoice_id=invoice_id,
-                    description=l.description,
-                    qty=l.qty,
-                    unit_price=l.unit_price,
-                    amount=round(l.qty * l.unit_price, 2),
-                ))
-            write_audit(db, invoice_id=invoice_id, actor_id=None, actor_label="System (recurring)", action="created")
+            rid, rname = r.id, r.name
+            try:
+                _fire_recurring_invoice(db, r, now)
+            except Exception:
+                db.rollback()
+                logger.exception("Recurring invoice %s (%s) failed; skipping it this run", rid, rname)
 
-            r.last_invoice_id = invoice_id
-            r.next_run = next_run_after(
-                r.interval.value if hasattr(r.interval, "value") else r.interval,
-                now,
-            )
-            db.commit()
 
-            if r.auto_send and r.client_email:
-                db.refresh(invoice)
-                _send_invoice_email(invoice, r.client_email, "", db)
-                db.commit()
-            logger.info("Recurring invoice fired: %s → %s (auto_send=%s)", r.name, invoice_id, r.auto_send)
+def _fire_recurring_invoice(db, r, now):
+    """Create one invoice from recurring template `r`, move its next_run on, and email it if
+    auto_send is set. The invoice is committed *before* the email goes out, so a mail failure can't
+    cause the same invoice to be created again next run."""
+    from .models.models import Invoice, InvoiceLine
+    from .routers.invoices import _make_invoice_id, _compute_totals, _send_invoice_email, InvoiceLineIn
+    from .audit import write_audit
+
+    invoice_id = _make_invoice_id(db)
+    month_label = now.strftime("%B %Y")
+    lines = [
+        InvoiceLineIn(
+            description=l.description.replace("{month}", month_label),
+            qty=float(l.qty),
+            unit_price=float(l.unit_price),
+        )
+        for l in r.lines
+    ]
+    subtotal, tax_amount, total = _compute_totals(lines, float(r.tax_rate))
+    invoice = Invoice(
+        id=invoice_id,
+        client_id=r.client_id,
+        client_name=r.client_name,
+        client_email=r.client_email,
+        client_address=r.client_address,
+        tax_rate=r.tax_rate,
+        subtotal=subtotal,
+        tax_amount=tax_amount,
+        total=total,
+        notes=r.notes,
+        created_by=r.created_by,
+    )
+    db.add(invoice)
+    db.flush()
+    for l in lines:
+        db.add(InvoiceLine(
+            invoice_id=invoice_id,
+            description=l.description,
+            qty=l.qty,
+            unit_price=l.unit_price,
+            amount=round(l.qty * l.unit_price, 2),
+        ))
+    write_audit(db, invoice_id=invoice_id, actor_id=None, actor_label="System (recurring)", action="created")
+
+    r.last_invoice_id = invoice_id
+    r.next_run = next_run_after(
+        r.interval.value if hasattr(r.interval, "value") else r.interval,
+        now,
+    )
+    db.commit()
+
+    if r.auto_send and r.client_email:
+        db.refresh(invoice)
+        _send_invoice_email(invoice, r.client_email, "", db)
+        db.commit()
+    logger.info("Recurring invoice fired: %s → %s (auto_send=%s)", r.name, invoice_id, r.auto_send)
 
 
 async def sla_escalation_loop():
@@ -204,9 +232,43 @@ async def backup_loop():
         if not (config.BACKUP_NAS_HOST and config.BACKUP_NAS_SHARE):
             continue
         try:
-            await _run_job("scheduled_backup", _run_scheduled_backup)
+            await _run_job("backup", _run_scheduled_backup)
         except Exception:
             logger.exception("Error in backup loop")
+
+
+def _fail_orphans_while_locked() -> int:
+    """Mark "running" BackupRun rows as failed; returns how many. Only call while holding the
+    "backup" lock (a running backup holds it for its whole duration, so with the lock in hand every
+    "running" row is an orphan left by a process that crashed or restarted mid-backup — it would
+    otherwise show "running" forever). SQLite has no cross-process lock, so there only rows older
+    than STALE_BACKUP_HOURS count."""
+    from . import database
+    from .models.models import BackupRun
+
+    now = datetime.now(timezone.utc)
+    with database.SessionLocal() as db:
+        q = db.query(BackupRun).filter(BackupRun.status == "running")
+        if database.engine.dialect.name != "postgresql":
+            q = q.filter(BackupRun.started_at < now - timedelta(hours=STALE_BACKUP_HOURS))
+        n = q.update(
+            {BackupRun.status: "failed", BackupRun.finished_at: now,
+             BackupRun.error: "Interrupted: the server restarted or crashed while this backup was running."},
+            synchronize_session=False,
+        )
+        db.commit()
+    if n:
+        logger.warning("Marked %d orphaned backup run(s) as failed", n)
+    return n
+
+
+def fail_orphaned_backup_runs() -> int:
+    """Sweep orphaned "running" backups if no backup is actually in progress (we can take the lock).
+    Called at startup and before a manual backup; returns how many were marked failed."""
+    from .joblock import job_lock
+
+    with job_lock("backup") as free:
+        return _fail_orphans_while_locked() if free else 0
 
 
 def _backup_due(db, now: datetime) -> bool:
@@ -231,6 +293,9 @@ def _run_scheduled_backup():
     from .database import SessionLocal
     from .backup import run_backup
     from .models.models import BackupRun
+
+    # We hold the "backup" lock here, so no other backup is running: anything still "running" is an orphan.
+    _fail_orphans_while_locked()
 
     with SessionLocal() as db:
         if not _backup_due(db, datetime.now(timezone.utc)):
@@ -287,11 +352,18 @@ def _check_sla_breaches():
 
         admin_ids = [u.id for u in db.query(User.id).filter(User.role == UserRole.admin, User.active == True).all()]
 
+        notified = 0
         for t in breached:
-            message = f"SLA breached on ticket {t.id}: {t.title}"
-            recipients = [t.assigned_to] if t.assigned_to else admin_ids
-            for uid in recipients:
-                create_notification(db, user_id=uid, ticket_id=t.id, kind="sla_breach", message=message)
-            t.sla_breach_notified_at = now
-        db.commit()
-        logger.info("SLA escalation: notified on %d breached ticket(s)", len(breached))
+            tid = t.id
+            try:
+                message = f"SLA breached on ticket {t.id}: {t.title}"
+                recipients = [t.assigned_to] if t.assigned_to else admin_ids
+                for uid in recipients:
+                    create_notification(db, user_id=uid, ticket_id=t.id, kind="sla_breach", message=message)
+                t.sla_breach_notified_at = now
+                db.commit()   # per ticket: one failure can't undo (or block) the others' notifications
+                notified += 1
+            except Exception:
+                db.rollback()
+                logger.exception("SLA escalation failed for ticket %s; will retry next run", tid)
+        logger.info("SLA escalation: notified on %d of %d breached ticket(s)", notified, len(breached))

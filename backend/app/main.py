@@ -14,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from . import database as _db
 from .models.models import RefreshToken, PortalRefreshToken, Notification
 from .routers import auth, tickets, users, setup, clients, invoices, dashboard, comments, templates, attachments, recurring, documents, reports, form_templates, version, ticket_documents, portal, audit, timer, payments, notifications, inbound_email, recurring_invoices, appointments, quotes, search, canned_responses, materials, backups, projects, branding, login_branding, portal_branding, document_branding, leads, docs
-from .tasks import recurring_ticket_loop, recurring_invoice_loop, sla_escalation_loop, backup_loop
+from .tasks import recurring_ticket_loop, recurring_invoice_loop, sla_escalation_loop, backup_loop, fail_orphaned_backup_runs
 from . import config
 
 
@@ -104,6 +104,12 @@ async def _purge_old_notifications_loop():
 async def lifespan(app: FastAPI):
     _configure_logging()
     _validate_secret_key()
+    if config.FEATURE_BACKUPS:
+        try:
+            # A backup interrupted by a crash/restart would otherwise sit in "running" forever.
+            await asyncio.to_thread(fail_orphaned_backup_runs)
+        except Exception:
+            logger.exception("Could not sweep orphaned backup runs at startup")
     tasks = [
         asyncio.create_task(_purge_expired_tokens_loop()),
         asyncio.create_task(recurring_ticket_loop()),
