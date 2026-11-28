@@ -4,6 +4,7 @@ uvicorn[standard]==0.32.1
 sqlalchemy==2.0.36
 psycopg2-binary==2.9.10
 PyJWT==2.15.1
+cryptography==50.0.2
 passlib[bcrypt]==1.7.4
 bcrypt==4.3.0
 python-dotenv==1.2.2

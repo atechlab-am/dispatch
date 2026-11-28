@@ -1,5 +1,44 @@
 # Changelog
 
+## [1.59.0] — 2026-11-27
+
+### Security — rate limiting (behind a proxy)
+- Rate limits were keyed on the socket peer, which behind the bundled nginx is always the nginx
+  container — so every user shared one bucket (one noisy client could lock everyone out, and an
+  attacker was never throttled separately). New `backend/app/ratelimit.py` keys on the real client
+  IP: with `TRUSTED_PROXY_COUNT` proxies in front it takes that many entries from the **right** of
+  `X-Forwarded-For` (the entries nginx appended); anything a client puts on the left is ignored, so
+  spoofing the header doesn't dodge a limit. `docker-compose.yml` sets `TRUSTED_PROXY_COUNT=1` (the
+  bundled nginx); add 1 per extra proxy/CDN/tunnel in front of it. Default outside compose is `0`
+  (use the socket peer, ignore `X-Forwarded-For`).
+- One shared limiter replaces three separate instances (`main.py`, `auth.py`, `portal.py`).
+- New limits: `POST /api/auth/2fa/disable` 5/min, `POST /api/backups/restore` 3/min,
+  `GET /api/portal/slug/{slug}` 60/min, `POST /api/setup/complete` 10/min, `GET /api/setup/status`
+  60/min (login 10/min, 2FA step 10/min and refresh 30/min were already limited).
+
+### Security — two-factor auth
+- **Secrets encrypted at rest.** `users.totp_secret` now holds a Fernet token (`enc1:…`, key derived
+  from `SECRET_KEY`); a database leak or backup alone no longer yields working authenticator
+  secrets. Existing plaintext secrets keep working and are re-encrypted the next time their owner
+  passes a 2FA check. Rotating `SECRET_KEY` makes stored secrets unreadable (affected users must
+  re-enroll 2FA). `cryptography` is now an explicit dependency.
+- **Codes are single-use.** The last accepted 30-second step is stored (`totp_last_step`) and claimed
+  with a conditional UPDATE, so a code can't be replayed inside its validity window. The code used
+  to enable 2FA can't also be used to log in.
+- **Brute-force lockout.** After 5 wrong codes the account's 2FA step is locked for 15 minutes
+  (HTTP 429), regardless of which login token or IP the guesses come from. The 5-minute pending
+  login token previously allowed unlimited guesses of the 6-digit code.
+- **Backup codes can't be double-spent** — consumption is a compare-and-swap on the stored hash list.
+- **Disabling 2FA now needs a code** (authenticator or backup) in addition to the password
+  (`POST /api/auth/2fa/disable` takes `code`). Settings → Security asks for it.
+- The login screen shows the server's lockout message on a 429 instead of "Invalid authentication code."
+- Migration `0049` adds `totp_last_step`, `totp_failed_attempts`, `totp_locked_until` and widens
+  `totp_secret` to 255 chars (downgrade clears encrypted secrets, so those users re-enroll).
+
+### Added
+- Tests: `test_rate_limiting.py` (12), `test_2fa_hardening.py` (17), a login-lockout test, and
+  Settings tests for the code field. `tests/conftest.py` resets the shared limiter around every test.
+
 ## [1.58.0] — 2026-11-27
 
 ### Security

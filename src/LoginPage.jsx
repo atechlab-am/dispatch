@@ -95,8 +95,11 @@ export default function LoginPage({ onLogin }) {
       const tokens = await verifyLogin2fa(loginToken, code.trim());
       setTokens(tokens.access_token, tokens.refresh_token);
       onLogin();
-    } catch {
-      setError("Invalid authentication code.");
+    } catch (err) {
+      // 429 = too many wrong codes: the server's message says to wait; anything else is a bad code.
+      setError(err?.response?.status === 429
+        ? (err.response.data?.detail || "Too many incorrect codes. Try again in a few minutes.")
+        : "Invalid authentication code.");
     } finally {
       setLoading(false);
     }

@@ -319,10 +319,30 @@ describe("SettingsPage — Security tab (2FA)", () => {
 
     const pwInput = document.querySelector('input[type="password"]');
     fireEvent.change(pwInput, { target: { value: "mypassword" } });
+    fireEvent.change(screen.getByPlaceholderText("123456"), { target: { value: " 654321 " } });
     fireEvent.click(screen.getByRole("button", { name: /Confirm Disable/i }));
 
-    await waitFor(() => expect(disable2fa).toHaveBeenCalledWith("mypassword"));
+    await waitFor(() => expect(disable2fa).toHaveBeenCalledWith("mypassword", "654321"));
     expect(showToast).toHaveBeenCalledWith("Two-factor authentication disabled.", "ok");
+  });
+
+  it("asks for an authenticator code as well as the password to disable, and surfaces the server's error", async () => {
+    me.mockResolvedValue({ id: 2, totp_enabled: true });
+    disable2fa.mockRejectedValue({ response: { data: { detail: "Invalid authentication code" } } });
+    const showToast = vi.fn();
+
+    render(<SettingsPage user={techUser} showToast={showToast} features={{ two_factor_auth: true }} />);
+    fireEvent.click(screen.getByRole("button", { name: /Security/i }));
+    await screen.findByText("Enabled");
+    fireEvent.click(screen.getByRole("button", { name: /Disable Two-Factor Auth/i }));
+
+    expect(screen.getByText(/Authenticator code/i)).toBeInTheDocument();
+    fireEvent.change(document.querySelector('input[type="password"]'), { target: { value: "mypassword" } });
+    fireEvent.change(screen.getByPlaceholderText("123456"), { target: { value: "000000" } });
+    fireEvent.click(screen.getByRole("button", { name: /Confirm Disable/i }));
+
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("Invalid authentication code", "err"));
+    expect(screen.getByRole("button", { name: /Confirm Disable/i })).toBeInTheDocument(); // still enabled, form stays
   });
 });
 

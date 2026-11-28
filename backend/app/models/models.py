@@ -107,9 +107,12 @@ class User(Base):
     role = Column(SAEnum(UserRole, values_callable=lambda e: [m.value for m in e]), nullable=False, default=UserRole.technician)
     active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
-    totp_secret = Column(String(64), nullable=True)  # base32 secret; null = 2FA not set up
+    totp_secret = Column(String(255), nullable=True)  # Fernet-encrypted base32 secret ("enc1:…"); null = 2FA not set up
     totp_enabled = Column(Boolean, nullable=False, default=False)
     backup_codes = Column(Text, nullable=True)  # JSON list of bcrypt-hashed one-time backup codes
+    totp_last_step = Column(Integer, nullable=True)  # last accepted 30s step — a code can't be replayed
+    totp_failed_attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    totp_locked_until = Column(DateTime, nullable=True)  # 2FA step locked after repeated wrong codes
 
     tickets = relationship("Ticket", foreign_keys="Ticket.created_by", back_populates="creator")
     assigned_tickets = relationship("Ticket", foreign_keys="Ticket.assigned_to", back_populates="assignee")

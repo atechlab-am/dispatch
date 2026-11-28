@@ -1,11 +1,12 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models.models import Branding, User, UserRole
+from ..ratelimit import limiter
 from ..security import hash_password
 
 router = APIRouter(prefix="/setup", tags=["setup"])
@@ -31,12 +32,14 @@ def _admin_exists(db: Session) -> bool:
 
 
 @router.get("/status")
-def setup_status(db: Session = Depends(get_db)):
+@limiter.limit("60/minute")
+def setup_status(request: Request, db: Session = Depends(get_db)):
     return {"needs_setup": not _admin_exists(db)}
 
 
 @router.post("/complete", status_code=status.HTTP_201_CREATED)
-def setup_complete(body: SetupIn, db: Session = Depends(get_db)):
+@limiter.limit("10/minute")
+def setup_complete(request: Request, body: SetupIn, db: Session = Depends(get_db)):
     if _admin_exists(db):
         raise HTTPException(status_code=409, detail="Setup already complete")
 

@@ -1,9 +1,8 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from slowapi import Limiter
-from slowapi.util import get_remote_address
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -15,10 +14,11 @@ from ..security import (
     create_2fa_pending_token, verify_2fa_pending_token,
 )
 from .. import config
+from ..ratelimit import limiter
 from .. import totp as totp_lib
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-_limiter = Limiter(key_func=get_remote_address)
+_limiter = limiter  # shared instance (kept under this name; tests reset it)
 
 
 def _issue_tokens(db: Session, user: User) -> TokenOut:
@@ -31,6 +31,62 @@ def _issue_tokens(db: Session, user: User) -> TokenOut:
     ))
     db.commit()
     return TokenOut(access_token=access, refresh_token=raw_refresh)
+
+
+MAX_2FA_ATTEMPTS = 5
+LOCKOUT_MINUTES = 15
+
+
+def _check_second_factor(db: Session, user: User, code: str) -> bool:
+    """Validate a TOTP code or backup code for `user`. Returns True on success.
+
+    - A TOTP code is single-use: its time step is claimed with a conditional UPDATE, so a replayed
+      code (or two concurrent requests presenting the same one) fails.
+    - A backup code is consumed with a compare-and-swap on the stored hash list, so it can't be
+      spent twice by racing requests.
+    - After MAX_2FA_ATTEMPTS wrong codes the 2FA step is locked for LOCKOUT_MINUTES (HTTP 429) for
+      that account, whatever token or IP the guesses come from — without this the 5-minute pending
+      login token allowed brute-forcing the 6-digit code.
+    """
+    now = datetime.now(timezone.utc)
+    locked_until = user.totp_locked_until
+    if locked_until is not None:
+        if locked_until.tzinfo is None:
+            locked_until = locked_until.replace(tzinfo=timezone.utc)
+        if locked_until > now:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                                detail="Too many incorrect codes. Try again in a few minutes.")
+
+    users = db.query(User).filter(User.id == user.id)
+    ok = False
+    secret = totp_lib.decrypt_secret(user.totp_secret)
+    step = totp_lib.verify_code_step(secret, code, user.totp_last_step)
+    if step is not None:
+        claimed = users.filter(or_(User.totp_last_step.is_(None), User.totp_last_step < step)).update(
+            {User.totp_last_step: step}, synchronize_session=False)
+        ok = bool(claimed)
+        if ok and not totp_lib.is_encrypted(user.totp_secret):
+            users.update({User.totp_secret: totp_lib.encrypt_secret(secret)}, synchronize_session=False)
+    else:
+        remaining = totp_lib.consume_backup_code(user.backup_codes, code)
+        if remaining is not None:
+            ok = bool(users.filter(User.backup_codes == user.backup_codes).update(
+                {User.backup_codes: remaining}, synchronize_session=False))
+
+    if ok:
+        users.update({User.totp_failed_attempts: 0, User.totp_locked_until: None}, synchronize_session=False)
+        db.commit()
+        db.refresh(user)
+        return True
+
+    users.update({User.totp_failed_attempts: User.totp_failed_attempts + 1}, synchronize_session=False)
+    db.flush()
+    db.refresh(user)
+    if user.totp_failed_attempts >= MAX_2FA_ATTEMPTS:
+        users.update({User.totp_failed_attempts: 0,
+                      User.totp_locked_until: now + timedelta(minutes=LOCKOUT_MINUTES)}, synchronize_session=False)
+    db.commit()
+    return False
 
 
 @router.post("/login", response_model=LoginResultOut)
@@ -55,13 +111,7 @@ def login_2fa(request: Request, body: Verify2FAIn, db: Session = Depends(get_db)
     if not user or not user.totp_enabled:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired login session")
 
-    if totp_lib.verify_code(user.totp_secret, body.code):
-        return _issue_tokens(db, user)
-
-    remaining = totp_lib.consume_backup_code(user.backup_codes, body.code)
-    if remaining is not None:
-        user.backup_codes = remaining
-        db.commit()
+    if _check_second_factor(db, user, body.code):
         return _issue_tokens(db, user)
 
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication code")
@@ -143,7 +193,7 @@ def setup_2fa(
     if current_user.totp_enabled:
         raise HTTPException(status_code=400, detail="Two-factor auth is already enabled")
     secret = totp_lib.generate_secret()
-    current_user.totp_secret = secret
+    current_user.totp_secret = totp_lib.encrypt_secret(secret)
     db.commit()
     uri = totp_lib.provisioning_uri(secret, current_user.email)
     return TwoFASetupOut(secret=secret, qr_code=totp_lib.qr_code_data_uri(uri))
@@ -168,11 +218,15 @@ def enable_2fa(
         raise HTTPException(status_code=400, detail="Two-factor auth is already enabled")
     if not current_user.totp_secret:
         raise HTTPException(status_code=400, detail="Call /auth/2fa/setup first")
-    if not totp_lib.verify_code(current_user.totp_secret, body.code):
+    step = totp_lib.verify_code_step(totp_lib.decrypt_secret(current_user.totp_secret), body.code)
+    if step is None:
         raise HTTPException(status_code=400, detail="Invalid authentication code")
 
     codes, hashed_json = totp_lib.generate_backup_codes()
     current_user.totp_enabled = True
+    current_user.totp_last_step = step  # the code used to enable can't also be used to log in
+    current_user.totp_failed_attempts = 0
+    current_user.totp_locked_until = None
     current_user.backup_codes = hashed_json
     db.commit()
     return TwoFAEnableOut(backup_codes=codes)
@@ -180,10 +234,15 @@ def enable_2fa(
 
 class TwoFADisableIn(BaseModel):
     password: str
+    # A current authenticator code or an unused backup code. The password alone isn't enough: with
+    # only a password, whoever holds a stolen session (or the password) could switch 2FA off.
+    code: str = Field(..., max_length=20)
 
 
 @router.post("/2fa/disable", status_code=status.HTTP_204_NO_CONTENT)
+@_limiter.limit("5/minute")
 def disable_2fa(
+    request: Request,
     body: TwoFADisableIn,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -191,7 +250,12 @@ def disable_2fa(
     _require_2fa_enabled()
     if not verify_password(body.password, current_user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password")
+    if current_user.totp_enabled and not _check_second_factor(db, current_user, body.code):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication code")
     current_user.totp_enabled = False
     current_user.totp_secret = None
     current_user.backup_codes = None
+    current_user.totp_last_step = None
+    current_user.totp_failed_attempts = 0
+    current_user.totp_locked_until = None
     db.commit()

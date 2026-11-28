@@ -18,5 +18,6 @@ export const setup2fa = () =>
 export const enable2fa = (code) =>
   client.post("/auth/2fa/enable", { code }).then((r) => r.data);
 
-export const disable2fa = (password) =>
-  client.post("/auth/2fa/disable", { password });
+// `code` = a current authenticator code or an unused backup code (the password alone isn't enough).
+export const disable2fa = (password, code) =>
+  client.post("/auth/2fa/disable", { password, code });

@@ -9,6 +9,8 @@ limiter's storage before/around each login — safe here since this file
 doesn't test the rate limit itself (that's covered elsewhere), it just can't
 afford to be rationed by it.
 """
+import time
+
 import pyotp
 import pytest
 
@@ -44,6 +46,12 @@ def _create_and_login(client, admin_headers, suffix):
     assert login.status_code == 200
     headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
     return headers, email, password
+
+
+def _next_code(secret):
+    """A valid code for the *next* 30s step. Enabling 2FA spends the current step's code (replay
+    guard), so a login right after enrolling has to use a different, still-accepted step."""
+    return pyotp.TOTP(secret).at(time.time() + 30)
 
 
 def _enroll(client, headers):
@@ -126,8 +134,7 @@ def test_login_2fa_with_correct_totp_code_succeeds(client, enrolled_user):
     r = client.post("/api/auth/login", json={"email": email, "password": password})
     login_token = r.json()["login_token"]
 
-    code = pyotp.TOTP(secret).now()
-    r2 = client.post("/api/auth/login/2fa", json={"login_token": login_token, "code": code})
+    r2 = client.post("/api/auth/login/2fa", json={"login_token": login_token, "code": _next_code(secret)})
     assert r2.status_code == 200
     assert "access_token" in r2.json()
 
@@ -177,16 +184,16 @@ def test_login_2fa_with_backup_code_succeeds_and_consumes_it(client, admin_heade
 
 def test_disable_requires_correct_password(client, admin_headers):
     headers, email, password = _create_and_login(client, admin_headers, "disablewrong")
-    _enroll(client, headers)
-    r = client.post("/api/auth/2fa/disable", json={"password": "wrongpass"}, headers=headers)
+    secret, _ = _enroll(client, headers)
+    r = client.post("/api/auth/2fa/disable", json={"password": "wrongpass", "code": _next_code(secret)}, headers=headers)
     assert r.status_code == 401
 
 
 def test_disable_with_correct_password_succeeds(client, admin_headers):
     headers, email, password = _create_and_login(client, admin_headers, "disableok")
-    _enroll(client, headers)
+    secret, _ = _enroll(client, headers)
 
-    r = client.post("/api/auth/2fa/disable", json={"password": password}, headers=headers)
+    r = client.post("/api/auth/2fa/disable", json={"password": password, "code": _next_code(secret)}, headers=headers)
     assert r.status_code == 204
 
     me = client.get("/api/auth/me", headers=headers).json()

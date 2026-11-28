@@ -25,6 +25,13 @@ needs no manual step — existing uploads are re-owned on first start. The porta
 limits `/api/portal/*` per client IP (30 req/s, burst 60, then HTTP 429); if the portal sits behind
 another reverse proxy, all users share that proxy's IP, so keep the limit generous.
 
+**Rate limiting and your proxy chain:** the backend rate-limits logins, 2FA, refresh, restore and a few
+public routes per *client IP*. It finds that IP from `X-Forwarded-For`, trusting only the entries added
+by the proxies you declare in `TRUSTED_PROXY_COUNT` (default `1` in `docker-compose.yml` = the bundled
+nginx). If you put another reverse proxy, CDN or tunnel in front of that nginx (e.g. Cloudflare), set it
+to `2`, and so on; if it's too low every user looks like the proxy and shares one limit, if it's too high
+a client could pick its own IP. Outside compose the default is `0` (ignore `X-Forwarded-For`).
+
 ## Health checks
 
 - Backend: `GET /health` (unauthenticated) — checks it can run `SELECT 1` against Postgres.

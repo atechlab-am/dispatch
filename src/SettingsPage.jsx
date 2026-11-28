@@ -1120,6 +1120,7 @@ function SecurityTab({ showToast }) {
   const [code, setCode] = useState("");
   const [backupCodes, setBackupCodes] = useState(null); // shown once right after enabling
   const [disablePassword, setDisablePassword] = useState("");
+  const [disableCode, setDisableCode] = useState("");
   const [showDisableForm, setShowDisableForm] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -1155,13 +1156,14 @@ function SecurityTab({ showToast }) {
     e.preventDefault();
     setBusy(true);
     try {
-      await disable2fa(disablePassword);
+      await disable2fa(disablePassword, disableCode.trim());
       setTotpEnabled(false);
       setShowDisableForm(false);
       setDisablePassword("");
+      setDisableCode("");
       showToast("Two-factor authentication disabled.", "ok");
     } catch (err) {
-      showToast(err?.response?.data?.detail || "Incorrect password.", "err");
+      showToast(err?.response?.data?.detail || "Couldn't disable two-factor authentication.", "err");
     } finally { setBusy(false); }
   };
 
@@ -1198,9 +1200,13 @@ function SecurityTab({ showToast }) {
           <form onSubmit={handleDisable} style={{ background: brand.bg, border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-md)", padding: "16px 18px" }}>
             <FieldLabel>Confirm your password to disable</FieldLabel>
             <input type="password" style={inp} value={disablePassword} onChange={e => setDisablePassword(e.target.value)} required autoFocus />
+            <div style={{ marginTop: 12 }}>
+              <FieldLabel>Authenticator code (or a backup code)</FieldLabel>
+              <input style={{ ...inp, maxWidth: 200 }} value={disableCode} onChange={e => setDisableCode(e.target.value)} placeholder="123456" autoComplete="one-time-code" required />
+            </div>
             <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
               <Btn type="submit" variant="danger" small disabled={busy}>{busy ? "…" : "Confirm Disable"}</Btn>
-              <Btn variant="ghost" small onClick={() => { setShowDisableForm(false); setDisablePassword(""); }}>Cancel</Btn>
+              <Btn variant="ghost" small onClick={() => { setShowDisableForm(false); setDisablePassword(""); setDisableCode(""); }}>Cancel</Btn>
             </div>
           </form>
         )}

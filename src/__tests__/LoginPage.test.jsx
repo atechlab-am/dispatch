@@ -117,6 +117,24 @@ test("shows an error and stays on the code step when the code is wrong", async (
   expect(await screen.findByText("Invalid authentication code.")).toBeInTheDocument();
 });
 
+test("shows the server's lockout message when too many wrong codes were entered (429)", async () => {
+  login.mockResolvedValue({ requires_2fa: true, login_token: "pending-token" });
+  verifyLogin2fa.mockRejectedValue({ response: { status: 429, data: { detail: "Too many incorrect codes. Try again in a few minutes." } } });
+  render(<LoginPage onLogin={() => {}} />);
+
+  await screen.findByPlaceholderText("Email address");
+  submitEmail("a@test.com");
+  fireEvent.change(await screen.findByPlaceholderText("Password"), { target: { value: "pass123" } });
+  fireEvent.click(screen.getByRole("button", { name: /Sign in/i }));
+  await screen.findByText(/Two-factor verification/i);
+
+  fireEvent.change(screen.getByPlaceholderText("Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: /Verify/i }));
+
+  expect(await screen.findByText("Too many incorrect codes. Try again in a few minutes.")).toBeInTheDocument();
+  expect(screen.queryByText("Invalid authentication code.")).not.toBeInTheDocument();
+});
+
 test("back button from the code step returns to the password step", async () => {
   login.mockResolvedValue({ requires_2fa: true, login_token: "pending-token" });
   render(<LoginPage onLogin={() => {}} />);

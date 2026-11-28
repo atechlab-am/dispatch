@@ -10,6 +10,11 @@ ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
 REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
 # Comma-separated list of allowed CORS origins, e.g. "https://dispatch.example.com"
+# Reverse proxies between the internet and this app (the bundled docker-compose nginx counts as 1).
+# Used to find the real client IP in X-Forwarded-For for rate limiting — see app/ratelimit.py.
+# 0 = not behind a proxy: use the socket peer and ignore X-Forwarded-For entirely.
+TRUSTED_PROXY_COUNT: int = max(0, int(os.environ.get("TRUSTED_PROXY_COUNT", "0") or "0"))
+
 _cors_raw: str = os.environ.get("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173")
 ALLOWED_ORIGINS: list[str] = [o.strip() for o in _cors_raw.split(",") if o.strip()]
 

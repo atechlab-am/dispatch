@@ -5,11 +5,10 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, EmailStr, Field
-from slowapi import Limiter
-from slowapi.util import get_remote_address
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from ..ratelimit import limiter
 from ..models.models import (
     Client, ClientPortalUser, PortalRefreshToken,
     Ticket, TicketStatus, Invoice, InvoiceStatus,
@@ -24,7 +23,7 @@ from ..security import (
 from ..models.models import User
 
 router = APIRouter(prefix="/portal", tags=["portal"])
-_limiter = Limiter(key_func=get_remote_address)
+_limiter = limiter  # shared instance (kept under this name; tests reset it)
 
 
 # ─── Schemas ─────────────────────────────────────────────────────────────────
@@ -139,7 +138,8 @@ class ClientSlugOut(BaseModel):
 
 
 @router.get("/slug/{slug}", response_model=ClientSlugOut)
-def get_client_by_slug(slug: str, db: Session = Depends(get_db)):
+@_limiter.limit("60/minute")
+def get_client_by_slug(request: Request, slug: str, db: Session = Depends(get_db)):
     """Public endpoint — returns client name for a slug so the login page can display it."""
     client = db.query(Client).filter(Client.slug == slug).first()
     if not client:

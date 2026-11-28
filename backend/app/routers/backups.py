@@ -3,12 +3,13 @@ import threading
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models.models import BackupRun, User
+from ..ratelimit import limiter
 from ..security import require_admin, verify_password
 from .. import backup as backup_module
 from .. import config
@@ -104,7 +105,9 @@ class RestoreIn(BaseModel):
 
 
 @router.post("/restore", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("3/minute")
 def restore_from_backup(
+    request: Request,
     body: RestoreIn,
     current_user: User = Depends(require_admin),
 ):

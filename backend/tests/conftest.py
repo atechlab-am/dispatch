@@ -70,6 +70,17 @@ def client(setup_db):
     app.dependency_overrides.clear()
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    """The rate limiter's in-memory store lives for the whole pytest process; without this, tests that
+    log in / hit limited routes would be rationed by earlier tests. Rate limiting itself is covered in
+    test_rate_limiting.py, which re-enables its own limits."""
+    from app.ratelimit import limiter
+    limiter.reset()
+    yield
+    limiter.reset()  # also after: session-scoped fixtures (admin login) run before the next test's reset
+
+
 @pytest.fixture(scope="session")
 def admin_headers(client):
     r = client.post("/api/auth/login", json={"email": "admin@test.com", "password": "adminpass"})
