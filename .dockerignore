@@ -1,0 +1,17 @@
+# Keep the build context small and — more importantly — keep secrets and host-built
+# artifacts out of image layers. `COPY . .` in the Dockerfiles would otherwise copy the host's
+# node_modules over the container's (breaking exec bits: "vitest: Permission denied") and bake
+# the real .env into the builder/test layers.
+.git
+.github
+.claude
+node_modules
+dist
+.env
+.env.*
+**/__pycache__
+**/*.pyc
+.pytest_cache
+**/.pytest_cache
+**/.DS_Store
+**/._*

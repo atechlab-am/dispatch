@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.56.5] — 2026-11-27
+
+### Fixed
+- Added a root `.dockerignore` (`.git`, `.github`, `.claude`, `node_modules`, `dist`, `.env*`,
+  `__pycache__`, `.pytest_cache`, `.DS_Store`/`._*`). Previously `COPY . .` copied the host's
+  `node_modules` over the image's (so `npm run test:run` in the Docker test stage failed with
+  `vitest: Permission denied`) and baked the real `.env` into the builder/test image layers.
+  The test stage now runs with the default `CMD`, and neither image contains `.env`.
+
 ## [1.56.4] — 2026-11-27
 
 ### Added
