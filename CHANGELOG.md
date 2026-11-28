@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.65.0] — 2026-11-28
+
+### Changed — database performance (#22, part)
+- Migration 0052 adds 32 indexes on foreign keys and filter columns (tickets by client/assignee/status/
+  created date/billing status, invoices by client/ticket/status, every ticket/invoice/quote child table,
+  refresh tokens, portal accounts, recurring schedules, lead owner). Postgres does not index foreign keys
+  by itself, so these lookups and parent-row deletes were sequential scans. Verified on Postgres
+  (apply, downgrade, re-apply).
+- Dashboard no longer loads every ticket and lead into memory: counts and the status breakdown are
+  computed in SQL; only active tickets and leads with follow-ups are loaded.
+- Ticket and quick searches treat `%` and `_` literally instead of as wildcards.
+
 ## [1.64.0] — 2026-11-28
 
 ### Fixed — print windows (#11)

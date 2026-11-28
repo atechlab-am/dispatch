@@ -2,6 +2,7 @@ from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import Optional
 
@@ -60,10 +61,16 @@ def get_dashboard(
     now = datetime.now(timezone.utc)
     sla_warn_threshold = now + timedelta(hours=2)
 
-    all_tickets = db.query(Ticket).all()
+    # Counts come from SQL; only the active tickets (the ones the cards list) are loaded.
+    status_counts = {s.value: 0 for s in TicketStatus}
+    for status_value, n in db.query(Ticket.status, func.count(Ticket.id)).group_by(Ticket.status).all():
+        key = getattr(status_value, "value", status_value)
+        if key in status_counts:
+            status_counts[key] = n
+    total_tickets = sum(status_counts.values())
+    closed_count = status_counts["Resolved"] + status_counts["Closed"]
 
-    active = [t for t in all_tickets if t.status in ACTIVE_STATUSES]
-    closed = [t for t in all_tickets if t.status in {"Resolved", "Closed"}]
+    active = db.query(Ticket).filter(Ticket.status.in_(list(ACTIVE_STATUSES))).all()
     urgent = [t for t in active if t.priority == "Urgent"]
     breached = [
         t for t in active
@@ -77,9 +84,9 @@ def get_dashboard(
     ]
 
     stats = [
-        StatCard(label="Total Tickets", value=len(all_tickets), color="blue"),
+        StatCard(label="Total Tickets", value=total_tickets, color="blue"),
         StatCard(label="Active", value=len(active), color="blue"),
-        StatCard(label="Resolved / Closed", value=len(closed), color="green"),
+        StatCard(label="Resolved / Closed", value=closed_count, color="green"),
         StatCard(label="Urgent", value=len(urgent), color="red"),
         StatCard(label="SLA Breached", value=len(breached), color="red"),
         StatCard(label="SLA Warning (< 2h)", value=len(sla_warning), color="amber"),
@@ -109,10 +116,6 @@ def get_dashboard(
     for t in active:
         if t.priority in priority_counts:
             priority_counts[t.priority] += 1
-    status_counts = {s.value: 0 for s in TicketStatus}
-    for t in all_tickets:
-        if t.status in status_counts:
-            status_counts[t.status] += 1
 
     funnel: list[FunnelStage] = []
     if config.FEATURE_QUOTES:
@@ -126,16 +129,17 @@ def get_dashboard(
     lead_pipeline: list[PipelineStage] = []
     leads_follow_up: list[Lead] = []
     if config.FEATURE_LEADS:
-        all_leads = db.query(Lead).all()
-        active_leads = [l for l in all_leads if l.stage not in (LeadStage.won, LeadStage.lost)]
-        won_leads = [l for l in all_leads if l.stage == LeadStage.won]
-        lost_leads = [l for l in all_leads if l.stage == LeadStage.lost]
+        counts = {s: 0 for s in LeadStage}
+        for stage, n in db.query(Lead.stage, func.count(Lead.id)).group_by(Lead.stage).all():
+            counts[stage if isinstance(stage, LeadStage) else LeadStage(stage)] = n
+        total_leads = sum(counts.values())
+        won_n, lost_n = counts[LeadStage.won], counts[LeadStage.lost]
 
         lead_stats = [
-            StatCard(label="Total Leads", value=len(all_leads), color="blue"),
-            StatCard(label="Active Leads", value=len(active_leads), color="blue"),
-            StatCard(label="Won", value=len(won_leads), color="green"),
-            StatCard(label="Lost", value=len(lost_leads), color="red"),
+            StatCard(label="Total Leads", value=total_leads, color="blue"),
+            StatCard(label="Active Leads", value=total_leads - won_n - lost_n, color="blue"),
+            StatCard(label="Won", value=won_n, color="green"),
+            StatCard(label="Lost", value=lost_n, color="red"),
         ]
 
         pipeline_order = [LeadStage.new, LeadStage.contacted, LeadStage.qualified, LeadStage.proposal, LeadStage.won, LeadStage.lost]
@@ -143,15 +147,11 @@ def get_dashboard(
             LeadStage.new: "New", LeadStage.contacted: "Contacted", LeadStage.qualified: "Qualified",
             LeadStage.proposal: "Proposal", LeadStage.won: "Won", LeadStage.lost: "Lost",
         }
-        counts = {s: 0 for s in pipeline_order}
-        for l in all_leads:
-            if l.stage in counts:
-                counts[l.stage] += 1
         lead_pipeline = [PipelineStage(label=pipeline_labels[s], stage=s.value, count=counts[s]) for s in pipeline_order]
 
         # Overdue follow-ups first (oldest due date first), then upcoming ones soonest-first.
-        due_leads = [l for l in all_leads if l.follow_up_scheduled and l.follow_up_date]
         today = now.date()
+        due_leads = db.query(Lead).filter(Lead.follow_up_scheduled.is_(True), Lead.follow_up_date.isnot(None)).all()
         leads_follow_up = sorted(due_leads, key=lambda l: (l.follow_up_date >= today, l.follow_up_date))[:10]
 
     return DashboardOut(

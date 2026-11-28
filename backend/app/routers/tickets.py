@@ -21,6 +21,8 @@ from .. import email as mailer
 from ..audit import write_audit, actor_of
 from ..notifications import create_notification
 
+from ..sqlutil import contains
+
 router = APIRouter(prefix="/tickets", tags=["tickets"])
 
 # Response hours, Resolution hours
@@ -182,7 +184,7 @@ def export_tickets(
     if priority and priority != "All":
         q = q.filter(Ticket.priority == priority)
     if client_name:
-        q = q.filter(Ticket.client_name.ilike(f"%{client_name}%"))
+        q = q.filter(contains(Ticket.client_name, client_name))
     if date_from:
         q = q.filter(Ticket.created_at >= datetime(date_from.year, date_from.month, date_from.day, tzinfo=timezone.utc))
     if date_to:
@@ -266,11 +268,10 @@ def list_tickets(
         q = q.filter(Ticket.assigned_to == assigned_to)
 
     if search:
-        term = f"%{search}%"
         q = q.filter(or_(
-            Ticket.client_name.ilike(term),
-            Ticket.title.ilike(term),
-            Ticket.id.ilike(term),
+            contains(Ticket.client_name, search),
+            contains(Ticket.title, search),
+            contains(Ticket.id, search),
         ))
 
     # Ignored (not a hard error) when scheduling is disabled, since ticket listing

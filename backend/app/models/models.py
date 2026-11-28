@@ -125,7 +125,7 @@ class RefreshToken(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     token_hash = Column(String(64), unique=True, nullable=False, index=True)
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     expires_at = Column(DateTime, nullable=False)
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
@@ -139,7 +139,7 @@ class Ticket(Base):
 
     id = Column(String(32), primary_key=True)  # TKT-YYYY-NNNNN
     ticket_type = Column(SAEnum(TicketType, values_callable=_enum_vals), nullable=False, default=TicketType.incident)
-    status = Column(SAEnum(TicketStatus, values_callable=_enum_vals), nullable=False, default=TicketStatus.open)
+    status = Column(SAEnum(TicketStatus, values_callable=_enum_vals), nullable=False, default=TicketStatus.open, index=True)
     priority = Column(SAEnum(TicketPriority, values_callable=_enum_vals), nullable=False, default=TicketPriority.medium)
     client_type = Column(SAEnum(ClientType, values_callable=_enum_vals), nullable=False, default=ClientType.business)
     client_name = Column(String(255), nullable=False, default="")
@@ -156,16 +156,16 @@ class Ticket(Base):
     # still need a call booked, so remote doesn't automatically mean "no
     # scheduling needed"; it only sets this default at ticket-creation time.
     needs_scheduling = Column(Boolean, nullable=False, default=True)
-    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc), index=True)
     updated_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
     sla_response_due = Column(DateTime, nullable=True)
     sla_resolution_due = Column(DateTime, nullable=True)
     sla_paused_at = Column(DateTime, nullable=True)  # set when Awaiting Client, cleared on resume
     sla_breach_notified_at = Column(DateTime, nullable=True)  # guards against re-notifying every escalation cycle
-    client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True)
+    client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True, index=True)
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)  # null = auto-created (e.g. inbound email)
-    assigned_to = Column(Integer, ForeignKey("users.id"), nullable=True)
-    billing_status = Column(String(20), nullable=False, default="unbilled")  # unbilled | invoiced | paid
+    assigned_to = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    billing_status = Column(String(20), nullable=False, default="unbilled", index=True)  # unbilled | invoiced | paid
 
     client = relationship("Client", back_populates="tickets")
     creator = relationship("User", foreign_keys=[created_by], back_populates="tickets")
@@ -223,14 +223,14 @@ class Quote(Base):
     __tablename__ = "quotes"
 
     id = Column(String(32), primary_key=True)          # QUO-YYYY-NNNNN
-    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="SET NULL"), nullable=True)
-    client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True)
+    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="SET NULL"), nullable=True, index=True)
+    client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True, index=True)
     client_name = Column(String(255), nullable=False, default="")
     client_email = Column(String(255), nullable=False, default="")
     client_address = Column(Text, nullable=False, default="")
     project_name = Column(String(255), nullable=False, default="")
-    project_id = Column(String(32), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True)
-    status = Column(String(20), nullable=False, default=QuoteStatus.draft)
+    project_id = Column(String(32), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True)
+    status = Column(String(20), nullable=False, default=QuoteStatus.draft, index=True)
     issue_date = Column(Date, nullable=False, default=date.today)
     expiry_date = Column(Date, nullable=True)
     notes = Column(Text, nullable=False, default="")
@@ -260,7 +260,7 @@ class QuoteLine(Base):
     __tablename__ = "quote_lines"
 
     id = Column(Integer, primary_key=True, index=True)
-    quote_id = Column(String(32), ForeignKey("quotes.id", ondelete="CASCADE"), nullable=False)
+    quote_id = Column(String(32), ForeignKey("quotes.id", ondelete="CASCADE"), nullable=False, index=True)
     description = Column(String(500), nullable=False, default="")
     item_type = Column(String(20), nullable=False, default=QuoteLineType.labor)
     qty = Column(Numeric(10, 2), nullable=False, default=1)
@@ -276,12 +276,12 @@ class Invoice(Base):
     _ev = staticmethod(lambda e: [m.value for m in e])
 
     id = Column(String(32), primary_key=True)          # INV-YYYY-NNNNN
-    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="SET NULL"), nullable=True)
-    client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True)
+    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="SET NULL"), nullable=True, index=True)
+    client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True, index=True)
     client_name = Column(String(255), nullable=False, default="")
     client_email = Column(String(255), nullable=False, default="")
     client_address = Column(Text, nullable=False, default="")
-    status = Column(String(20), nullable=False, default=InvoiceStatus.draft)
+    status = Column(String(20), nullable=False, default=InvoiceStatus.draft, index=True)
     issue_date = Column(Date, nullable=False, default=date.today)
     due_date = Column(Date, nullable=True)
     notes = Column(Text, nullable=False, default="")
@@ -289,7 +289,7 @@ class Invoice(Base):
     tax_rate = Column(Numeric(5, 4), nullable=False, default=0)  # e.g. 0.14975 for QC
     tax_amount = Column(Numeric(12, 2), nullable=False, default=0)
     total = Column(Numeric(12, 2), nullable=False, default=0)
-    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc), index=True)
     updated_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
     created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     stripe_checkout_session_id = Column(String(255), nullable=True)
@@ -306,7 +306,7 @@ class InvoiceLine(Base):
     __tablename__ = "invoice_lines"
 
     id = Column(Integer, primary_key=True, index=True)
-    invoice_id = Column(String(32), ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False)
+    invoice_id = Column(String(32), ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False, index=True)
     description = Column(String(500), nullable=False, default="")
     qty = Column(Numeric(10, 2), nullable=False, default=1)
     unit_price = Column(Numeric(12, 2), nullable=False, default=0)
@@ -319,7 +319,7 @@ class ServiceLine(Base):
     __tablename__ = "service_lines"
 
     id = Column(Integer, primary_key=True, index=True)
-    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False)
+    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False, index=True)
     service_id = Column(String(100), nullable=False)
     name = Column(String(500), nullable=False)
     type = Column(SAEnum(ServiceLineType, values_callable=lambda e: [m.value for m in e]), nullable=False)
@@ -338,7 +338,7 @@ class HourLog(Base):
     __tablename__ = "hour_logs"
 
     id = Column(Integer, primary_key=True, index=True)
-    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False)
+    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False, index=True)
     date = Column(Date, nullable=False, default=date.today)
     hours = Column(Numeric(6, 2), nullable=False, default=0)
     rate = Column(Numeric(10, 2), nullable=False, default=0)
@@ -358,7 +358,7 @@ class TicketMaterial(Base):
     __tablename__ = "ticket_materials"
 
     id = Column(Integer, primary_key=True, index=True)
-    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False)
+    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False, index=True)
     material_id = Column(Integer, ForeignKey("materials.id", ondelete="SET NULL"), nullable=True)
     name = Column(String(255), nullable=False)
     unit_price = Column(Numeric(10, 2), nullable=False, default=0)
@@ -371,7 +371,7 @@ class TicketComment(Base):
     __tablename__ = "ticket_comments"
 
     id = Column(Integer, primary_key=True, index=True)
-    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False)
+    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False, index=True)
     author_id = Column(Integer, ForeignKey("users.id"), nullable=True)  # null = non-staff author (e.g. inbound email)
     author_label = Column(String(255), nullable=True)  # denormalized display name/email when author_id is null
     external_message_id = Column(String(255), nullable=True, unique=True)  # inbound email Message-ID, for idempotency
@@ -415,7 +415,7 @@ class Notification(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=True)
+    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=True, index=True)
     kind = Column(String(50), nullable=False)
     message = Column(String(500), nullable=False)
     read = Column(Boolean, nullable=False, default=False)
@@ -458,7 +458,7 @@ class TicketAttachment(Base):
     __tablename__ = "ticket_attachments"
 
     id = Column(Integer, primary_key=True, index=True)
-    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False)
+    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False, index=True)
     filename = Column(String(255), nullable=False)        # UUID-based stored name
     original_name = Column(String(500), nullable=False)   # original upload filename
     mime_type = Column(String(127), nullable=False)
@@ -487,7 +487,7 @@ class RecurringTicket(Base):
     ticket_type = Column(SAEnum(TicketType, values_callable=lambda e: [m.value for m in e]), nullable=False, default=TicketType.incident)
     client_type = Column(SAEnum(ClientType, values_callable=lambda e: [m.value for m in e]), nullable=False, default=ClientType.business)
     priority = Column(SAEnum(TicketPriority, values_callable=lambda e: [m.value for m in e]), nullable=False, default=TicketPriority.medium)
-    client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True)
+    client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True, index=True)
     client_name = Column(String(255), nullable=False, default="")
     client_email = Column(String(255), nullable=False, default="")
     client_phone = Column(String(50), nullable=False, default="")
@@ -496,7 +496,7 @@ class RecurringTicket(Base):
     description = Column(Text, nullable=False, default="")
     internal_notes = Column(Text, nullable=False, default="")
     travel_fee = Column(SAEnum(TravelFee, values_callable=lambda e: [m.value for m in e]), nullable=False, default=TravelFee.none)
-    assigned_to = Column(Integer, ForeignKey("users.id"), nullable=True)
+    assigned_to = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     next_run = Column(DateTime, nullable=False)
     last_ticket_id = Column(String(32), nullable=True)
     created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -512,7 +512,7 @@ class RecurringInvoice(Base):
     name = Column(String(255), nullable=False)
     active = Column(Boolean, nullable=False, default=True)
     interval = Column(SAEnum(RecurringInterval, values_callable=lambda e: [m.value for m in e]), nullable=False)
-    client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True)
+    client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True, index=True)
     client_name = Column(String(255), nullable=False, default="")
     client_email = Column(String(255), nullable=False, default="")
     client_address = Column(Text, nullable=False, default="")
@@ -534,7 +534,7 @@ class RecurringInvoiceLine(Base):
     __tablename__ = "recurring_invoice_lines"
 
     id = Column(Integer, primary_key=True, index=True)
-    recurring_invoice_id = Column(Integer, ForeignKey("recurring_invoices.id", ondelete="CASCADE"), nullable=False)
+    recurring_invoice_id = Column(Integer, ForeignKey("recurring_invoices.id", ondelete="CASCADE"), nullable=False, index=True)
     description = Column(String(500), nullable=False, default="")
     qty = Column(Numeric(10, 2), nullable=False, default=1)
     unit_price = Column(Numeric(12, 2), nullable=False, default=0)
@@ -546,7 +546,7 @@ class InvoicePayment(Base):
     __tablename__ = "invoice_payments"
 
     id = Column(Integer, primary_key=True, index=True)
-    invoice_id = Column(String(32), ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False)
+    invoice_id = Column(String(32), ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False, index=True)
     amount = Column(Numeric(12, 2), nullable=False)
     method = Column(String(50), nullable=False, default="")   # cash, cheque, e-transfer, card, other
     note = Column(String(500), nullable=False, default="")
@@ -585,7 +585,7 @@ class TicketDocument(Base):
     __tablename__ = "ticket_documents"
 
     id = Column(Integer, primary_key=True, index=True)
-    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False)
+    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False, index=True)
     document_id = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False)
     acknowledged = Column(Boolean, nullable=False, default=False)
     signature_obtained = Column(Boolean, nullable=False, default=False)
@@ -616,7 +616,7 @@ class FormInstance(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     template_id = Column(Integer, ForeignKey("form_templates.id", ondelete="CASCADE"), nullable=False)
-    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False)
+    ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False, index=True)
     # JSON object: {field_id: value, ...}
     values = Column(Text, nullable=False, default="{}")
     created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -631,7 +631,7 @@ class ClientPortalUser(Base):
     __tablename__ = "client_portal_users"
 
     id = Column(Integer, primary_key=True, index=True)
-    client_id = Column(Integer, ForeignKey("clients.id", ondelete="CASCADE"), nullable=False)
+    client_id = Column(Integer, ForeignKey("clients.id", ondelete="CASCADE"), nullable=False, index=True)
     email = Column(String(255), unique=True, nullable=False, index=True)
     name = Column(String(255), nullable=False)
     password_hash = Column(String(255), nullable=False)
@@ -648,7 +648,7 @@ class PortalRefreshToken(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     token_hash = Column(String(64), unique=True, nullable=False, index=True)
-    portal_user_id = Column(Integer, ForeignKey("client_portal_users.id", ondelete="CASCADE"), nullable=False)
+    portal_user_id = Column(Integer, ForeignKey("client_portal_users.id", ondelete="CASCADE"), nullable=False, index=True)
     expires_at = Column(DateTime, nullable=False)
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
@@ -887,7 +887,7 @@ class Lead(Base):
     # ticket appointments.
     follow_up_scheduled = Column(Boolean, nullable=False, default=False)
     notes = Column(Text, nullable=False, default="")
-    owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     converted_client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))

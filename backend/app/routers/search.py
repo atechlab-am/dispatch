@@ -9,6 +9,8 @@ from ..models.models import Ticket, Client, Invoice, Quote, User
 from ..security import get_current_user
 from .. import config
 
+from ..sqlutil import contains
+
 router = APIRouter(prefix="/search", tags=["search"])
 
 _MAX_PER_ENTITY = 10
@@ -29,25 +31,24 @@ def global_search(
     Each entity is capped at _MAX_PER_ENTITY results — this powers a topbar
     quick-search dropdown, not a full search-results page."""
     _require_enabled()
-    term = f"%{q}%"
 
     tickets = (
         db.query(Ticket)
-        .filter(or_(Ticket.client_name.ilike(term), Ticket.title.ilike(term), Ticket.id.ilike(term)))
+        .filter(or_(contains(Ticket.client_name, q), contains(Ticket.title, q), contains(Ticket.id, q)))
         .order_by(Ticket.created_at.desc())
         .limit(_MAX_PER_ENTITY)
         .all()
     )
     clients = (
         db.query(Client)
-        .filter(or_(Client.name.ilike(term), Client.company.ilike(term), Client.email.ilike(term)))
+        .filter(or_(contains(Client.name, q), contains(Client.company, q), contains(Client.email, q)))
         .order_by(Client.name)
         .limit(_MAX_PER_ENTITY)
         .all()
     )
     invoices = (
         db.query(Invoice)
-        .filter(or_(Invoice.client_name.ilike(term), Invoice.id.ilike(term)))
+        .filter(or_(contains(Invoice.client_name, q), contains(Invoice.id, q)))
         .order_by(Invoice.created_at.desc())
         .limit(_MAX_PER_ENTITY)
         .all()
@@ -56,7 +57,7 @@ def global_search(
     if config.FEATURE_QUOTES:
         quotes = (
             db.query(Quote)
-            .filter(or_(Quote.client_name.ilike(term), Quote.id.ilike(term)))
+            .filter(or_(contains(Quote.client_name, q), contains(Quote.id, q)))
             .order_by(Quote.created_at.desc())
             .limit(_MAX_PER_ENTITY)
             .all()
