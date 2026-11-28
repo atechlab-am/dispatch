@@ -3,11 +3,11 @@
 export const FOOTER_CREATED_BY = "ATechSolutions";
 export const FOOTER_REPO_URL = "https://github.com/atechlab-am/dispatch";
 // Reserve this much space at the bottom of the page content so the fixed footer never covers it.
-export const FOOTER_HEIGHT = 56;
+export const FOOTER_HEIGHT = 42;
 
 export default function AppFooter({ version, offsetLeft = 0 }) {
   return (
-    <footer style={{ position: "fixed", bottom: 0, left: offsetLeft, right: 0, height: FOOTER_HEIGHT, boxSizing: "border-box", zIndex: 30, padding: "8px 16px", borderTop: "1px solid var(--dispatch-border)", background: "var(--dispatch-surface)", fontSize: 12, lineHeight: 1.5, color: "var(--dispatch-muted)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center" }}>
+    <footer style={{ position: "fixed", bottom: 0, left: offsetLeft, right: 0, height: FOOTER_HEIGHT, boxSizing: "border-box", zIndex: 30, padding: "3px 16px", borderTop: "1px solid var(--dispatch-border)", background: "var(--dispatch-surface)", fontSize: 11, lineHeight: 1.3, color: "var(--dispatch-muted)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center" }}>
       <span>Built By: {FOOTER_CREATED_BY}</span>
       <span>
         {version && <>v{version} · </>}

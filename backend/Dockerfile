@@ -19,8 +19,9 @@ CMD ["python3", "-m", "pytest", "tests/", "-v"]
 # ── Production target ──────────────────────────────────────────────────────────
 FROM base AS production
 
-# postgresql-client provides pg_dump/pg_restore, used by the backup feature
-RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client \
+# postgresql-client provides pg_dump/pg_restore, used by the backup feature.
+# gosu lets the entrypoint drop from root to the app user after fixing volume ownership.
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client gosu \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/requirements.txt .
@@ -31,7 +32,10 @@ COPY VERSION /app/VERSION
 COPY docs/ /app/docs
 
 RUN addgroup --system app && adduser --system --ingroup app app
-RUN chown -R app:app /app && chmod +x entrypoint.sh
-USER app
+RUN mkdir -p /app/uploads/documents && chown -R app:app /app && chmod +x entrypoint.sh
+
+# No `USER app` here on purpose: the container starts as root only long enough for entrypoint.sh to
+# hand /app/uploads (a named volume, root-owned on older installs) to the app user, then it
+# re-executes itself as `app` via gosu. gunicorn and everything it spawns never run as root.
 
 CMD ["./entrypoint.sh"]

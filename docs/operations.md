@@ -18,6 +18,13 @@ repeat those.
 `frontend` and `frontend-portal` both `depends_on: backend` with `condition: service_healthy` —
 they won't start until the backend's own healthcheck passes.
 
+**Container hardening:** the backend starts as root only to hand the `uploads_data` volume to its
+`app` user, then drops privileges (gunicorn never runs as root). All app containers drop every Linux
+capability except the few they need and set `no-new-privileges`. Upgrading from an older version
+needs no manual step — existing uploads are re-owned on first start. The portal's nginx also rate
+limits `/api/portal/*` per client IP (30 req/s, burst 60, then HTTP 429); if the portal sits behind
+another reverse proxy, all users share that proxy's IP, so keep the limit generous.
+
 ## Health checks
 
 - Backend: `GET /health` (unauthenticated) — checks it can run `SELECT 1` against Postgres.
@@ -27,6 +34,7 @@ they won't start until the backend's own healthcheck passes.
   ```
 - Postgres: compose healthcheck runs `pg_isready` every 5s.
 - Backend: compose healthcheck curls `/health` every 10s.
+- `frontend` / `frontend-portal`: compose healthcheck requests `/` every 15s.
 
 `docker compose ps` shows `healthy`/`unhealthy`/`starting` per service — check this first when
 something won't come up.

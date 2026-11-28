@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.57.0] — 2026-11-27
+
+### Security
+- Backend no longer runs as root. `backend/entrypoint.sh` starts as root only long enough to
+  `chown` `/app/uploads` (a named volume — root-owned on new volumes and on installs created
+  before this version, which ran as root) and then re-executes itself as the `app` user via
+  `gosu`. gunicorn and its workers run as `app` with no capabilities. `user: root` is removed from
+  `docker-compose.yml`; the backend image installs `gosu`. Existing uploads are re-owned
+  automatically on first start — no manual step.
+- Containers are locked down in `docker-compose.yml`: `cap_drop: [ALL]` with only the capabilities
+  each service needs (backend: CHOWN, DAC_OVERRIDE, SETUID, SETGID; nginx: CHOWN, SETUID, SETGID,
+  NET_BIND_SERVICE) and `no-new-privileges`.
+- nginx (`nginx.conf`, `nginx.portal.conf`): `server_tokens off`, `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options` (SAMEORIGIN staff / DENY portal), `Referrer-Policy`, `Permissions-Policy`, and
+  `X-Forwarded-Proto` on every proxied location. The portal API is rate limited per client IP
+  (30 req/s, burst 60, then 429); webhooks are not limited. No CSP yet — that waits on replacing
+  the `document.write` print windows.
+
+### Added
+- Healthchecks for the `frontend` and `frontend-portal` services.
+- CI (`.github/workflows/ci.yml`): `npm run build` step, a non-gating **Dependency audit** job
+  (`npm audit --omit=dev --audit-level=high` and `pip-audit`), a **Docker build** job (validates
+  `docker-compose.yml` and builds all three production images; gates push-to-main), top-level
+  `permissions: contents: read`, a `concurrency` group, CI on PRs to `dev` as well as `main`, and
+  JUnit result files uploaded on failure instead of the whole source tree.
+
+### Changed
+- Footer is smaller: 42px tall (`FOOTER_HEIGHT`), 11px text, tighter padding.
+
 ## [1.56.5] — 2026-11-27
 
 ### Fixed

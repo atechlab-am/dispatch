@@ -4,7 +4,16 @@ on:
   push:
     branches: [dev]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
+
+# Least privilege by default; the two jobs that push/tag declare contents: write themselves.
+permissions:
+  contents: read
+
+# A newer push to the same ref supersedes an in-flight run (never cancels a run on a PR's base).
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -33,14 +42,15 @@ jobs:
         env:
           SECRET_KEY: ci-test-secret-not-for-production
           SMTP_HOST: ""
-        run: pytest tests/ -v --tb=short
+        run: pytest tests/ -v --tb=short --junitxml=test-results.xml
 
       - name: Upload test results on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: backend-test-results
-          path: backend/
+          path: backend/test-results.xml
+          if-no-files-found: ignore
 
   # ── Run frontend test suite ────────────────────────────────────────────────
   test-frontend:
@@ -61,20 +71,76 @@ jobs:
         run: npm ci
 
       - name: Run tests
-        run: npm run test:run
+        run: npm run test:run -- --reporter=default --reporter=junit --outputFile.junit=test-results.xml
+
+      - name: Build
+        run: npm run build
 
       - name: Upload test results on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: frontend-test-results
-          path: src/
+          path: test-results.xml
+          if-no-files-found: ignore
+
+  # ── Dependency audit (reports only — not a gate for push-to-main, so a newly
+  #    published advisory can't block an unrelated deploy) ─────────────────────
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: npm audit (production deps)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: pip-audit
+        run: |
+          pip install pip-audit
+          pip-audit -r backend/requirements.txt
+
+  # ── Make sure the production images still build and the compose file is valid ──
+  docker-build:
+    name: Docker build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml
+        env:
+          SECRET_KEY: ci-compose-validation-only
+          POSTGRES_PASSWORD: ci-compose-validation-only
+        run: docker compose config --quiet
+
+      - name: Build backend image
+        run: docker build -f backend/Dockerfile --target production -t dispatch-backend:ci .
+
+      - name: Build frontend images
+        run: |
+          docker build --target production -t dispatch-frontend:ci .
+          docker build --target portal -t dispatch-portal:ci .
 
   # ── Push dev → main after tests pass ──────────────────────────────────────
   push-to-main:
     name: Push to main
     runs-on: ubuntu-latest
-    needs: [test-backend, test-frontend]
+    needs: [test-backend, test-frontend, docker-build]
     if: github.ref == 'refs/heads/dev' && github.event_name == 'push'
     permissions:
       contents: write
