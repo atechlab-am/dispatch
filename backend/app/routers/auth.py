@@ -89,12 +89,41 @@ def _check_second_factor(db: Session, user: User, code: str) -> bool:
     return False
 
 
+MAX_LOGIN_ATTEMPTS = 10
+LOGIN_LOCKOUT_MINUTES = 15
+
+
 @router.post("/login", response_model=LoginResultOut)
 @_limiter.limit("10/minute")
 def login(request: Request, body: LoginIn, db: Session = Depends(get_db)):
+    """Per-IP rate limiting alone does not stop a slow guess spread over many addresses, so an
+    account also locks for LOGIN_LOCKOUT_MINUTES after MAX_LOGIN_ATTEMPTS wrong passwords in a row.
+    While locked the password is not checked at all, so guesses during the lock gain nothing."""
+    now = datetime.now(timezone.utc)
     user = db.query(User).filter(User.email == body.email, User.active == True).first()
+    if user and user.login_locked_until is not None:
+        until = user.login_locked_until
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=timezone.utc)
+        if until > now:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                                detail="Too many failed sign-in attempts. Try again in a few minutes.")
     if not user or not verify_password(body.password, user.password_hash):
+        if user:
+            accounts = db.query(User).filter(User.id == user.id)
+            accounts.update({User.login_failed_attempts: User.login_failed_attempts + 1}, synchronize_session=False)
+            db.flush()
+            db.refresh(user)
+            if user.login_failed_attempts >= MAX_LOGIN_ATTEMPTS:
+                accounts.update({User.login_failed_attempts: 0,
+                                 User.login_locked_until: now + timedelta(minutes=LOGIN_LOCKOUT_MINUTES)},
+                                synchronize_session=False)
+            db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
+    if user.login_failed_attempts or user.login_locked_until:
+        user.login_failed_attempts = 0
+        user.login_locked_until = None
+        db.commit()
 
     if config.FEATURE_2FA and user.totp_enabled:
         return LoginResultOut(requires_2fa=True, login_token=create_2fa_pending_token(user.id))
@@ -208,7 +237,9 @@ class TwoFAEnableOut(BaseModel):
 
 
 @router.post("/2fa/enable", response_model=TwoFAEnableOut)
+@_limiter.limit("10/minute")
 def enable_2fa(
+    request: Request,
     body: TwoFAEnableIn,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

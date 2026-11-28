@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.67.0] — 2026-11-28
+
+### Security — session revocation and login lockout (#7, #5)
+- **Password changes now cut off access tokens at once.** Access tokens carry an issued-at stamp and each
+  account records a cut-off; a password change or admin reset, and deactivating an account (staff or portal),
+  rejects every access token issued before it — previously they stayed valid for up to 30 minutes.
+  A user changing their own password keeps their session: their next request refreshes with the refresh
+  token they kept. Tokens issued before this release have no stamp and stay valid until they expire.
+- **Per-account login lockout.** 10 wrong passwords in a row lock the account for 15 minutes (HTTP 429);
+  the password is not checked while locked, and a correct login resets the counter. Complements the per-IP
+  limit, which a slow guess spread across many addresses gets past.
+- `POST /auth/2fa/enable` is rate limited (10/min per IP).
+- Migration 0053 adds `sessions_revoked_ms` (users, portal users) and `login_failed_attempts` /
+  `login_locked_until` (users). Verified on Postgres.
+
 ## [1.66.0] — 2026-11-28
 
 ### Changed — dependencies (#23)

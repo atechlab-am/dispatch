@@ -110,6 +110,9 @@ class User(Base):
     totp_secret = Column(String(255), nullable=True)  # Fernet-encrypted base32 secret ("enc1:…"); null = 2FA not set up
     totp_enabled = Column(Boolean, nullable=False, default=False)
     backup_codes = Column(Text, nullable=True)  # JSON list of bcrypt-hashed one-time backup codes
+    sessions_revoked_ms = Column(BigInteger, nullable=False, default=0, server_default="0")  # access tokens issued before this are refused
+    login_failed_attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    login_locked_until = Column(DateTime, nullable=True)
     totp_last_step = Column(Integer, nullable=True)  # last accepted 30s step — a code can't be replayed
     totp_failed_attempts = Column(Integer, nullable=False, default=0, server_default="0")
     totp_locked_until = Column(DateTime, nullable=True)  # 2FA step locked after repeated wrong codes
@@ -637,6 +640,7 @@ class ClientPortalUser(Base):
     password_hash = Column(String(255), nullable=False)
     active = Column(Boolean, nullable=False, default=True)
     must_change_password = Column(Boolean, nullable=False, default=True)
+    sessions_revoked_ms = Column(BigInteger, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
     client = relationship("Client")

@@ -110,3 +110,23 @@ def test_blank_companies_are_never_grouped_together(client, admin_headers):
     _account(client, admin_headers, c1, f"bl{k}@blank.com")
     h = _auth(client, f"bl{k}@blank.com")
     assert client.get(f"/api/portal/tickets/{t2}", headers=h).status_code == 404
+
+
+def test_portal_admin_reset_and_deactivation_kill_existing_access_tokens(client, admin_headers, world):
+    import time
+    k = world["k"]
+    acct = _account(client, admin_headers, world["acme_a"], f"rev{k}@acme.com")
+    old = _auth(client, f"rev{k}@acme.com")
+    assert client.get("/api/portal/tickets", headers=old).status_code == 200
+    time.sleep(0.01)
+    r = client.patch(f"/api/portal/accounts/{acct['id']}", json={"password": "Another-pass-77"}, headers=admin_headers)
+    assert r.status_code == 200
+    assert client.get("/api/portal/tickets", headers=old).status_code == 401
+
+    fresh = client.post("/api/portal/auth/login", json={"email": f"rev{k}@acme.com", "password": "Another-pass-77"})
+    assert fresh.status_code == 200
+    fh = {"Authorization": f"Bearer {fresh.json()['access_token']}"}
+    time.sleep(0.01)
+    client.patch(f"/api/portal/accounts/{acct['id']}", json={"active": False}, headers=admin_headers)
+    client.patch(f"/api/portal/accounts/{acct['id']}", json={"active": True}, headers=admin_headers)
+    assert client.get("/api/portal/tickets", headers=fh).status_code == 401

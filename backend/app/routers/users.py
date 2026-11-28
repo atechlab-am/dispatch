@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models.models import RefreshToken, User, UserRole
 from ..schemas import UserOut
-from ..security import get_current_user, require_admin, hash_password, hash_token
+from ..security import get_current_user, require_admin, hash_password, hash_token, revoke_access_tokens
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -36,13 +36,14 @@ class PasswordChangeIn(BaseModel):
 
 
 def _revoke_refresh_tokens(db: Session, user_id: int, keep_token: Optional[str] = None) -> None:
-    """Sign a user out everywhere: delete their refresh tokens (optionally sparing one). Access
-    tokens already issued stay valid until they expire (30 min); a deactivated user is blocked
-    immediately because get_current_user re-checks `active`."""
+    """Sign a user out everywhere: delete their refresh tokens (optionally sparing one) and refuse
+    every access token issued so far. A caller who kept their refresh token gets a fresh access
+    token on their next 401, so their own session carries on."""
     q = db.query(RefreshToken).filter(RefreshToken.user_id == user_id)
     if keep_token:
         q = q.filter(RefreshToken.token_hash != hash_token(keep_token))
     q.delete(synchronize_session=False)
+    revoke_access_tokens(db, User, user_id)
 
 
 @router.get("", response_model=list[UserOut])

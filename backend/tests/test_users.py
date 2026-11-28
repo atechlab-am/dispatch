@@ -96,12 +96,18 @@ def test_admin_cannot_self_demote_via_update(client, admin_headers):
     assert r.status_code == 400
 
 
-def test_change_own_password(client, tech_headers):
+def test_change_own_password(client, admin_headers):
+    # Uses its own account: a password change now revokes the account's access tokens, which would
+    # otherwise invalidate the shared session-scoped tech_headers token for every later test.
+    client.post("/api/users", json={"name": "Pw Changer", "email": "pwchanger@test.com",
+                                    "password": "oldpassword1", "role": "technician"}, headers=admin_headers)
+    tok = client.post("/api/auth/login", json={"email": "pwchanger@test.com", "password": "oldpassword1"}).json()["access_token"]
     r = client.put("/api/users/me/password", json={
-        "current_password": "techpass",
+        "current_password": "oldpassword1",
         "new_password": "newsecurepass123",
-    }, headers=tech_headers)
+    }, headers={"Authorization": f"Bearer {tok}"})
     assert r.status_code == 204
+    assert client.post("/api/auth/login", json={"email": "pwchanger@test.com", "password": "newsecurepass123"}).status_code == 200
 
 
 def test_change_password_wrong_current(client, tech_headers):

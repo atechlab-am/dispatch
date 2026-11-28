@@ -18,7 +18,7 @@ from ..schemas import TokenOut, RefreshIn
 from ..security import (
     hash_password, verify_password,
     create_portal_access_token, create_refresh_token, hash_token,
-    get_portal_user, get_current_user, require_admin,
+    get_portal_user, get_current_user, require_admin, revoke_access_tokens,
 )
 from ..models.models import User
 
@@ -251,6 +251,7 @@ def portal_change_password(
     if body.refresh_token:
         others = others.filter(PortalRefreshToken.token_hash != hash_token(body.refresh_token))
     others.delete(synchronize_session=False)
+    revoke_access_tokens(db, ClientPortalUser, pu.id)   # other devices' access tokens die now, not in 30 min
     db.commit()
     db.refresh(pu)
     return pu
@@ -598,10 +599,12 @@ def update_portal_account(
         pu.password_hash = hash_password(body.password)
         pu.must_change_password = True  # force re-change after admin resets password
         db.query(PortalRefreshToken).filter(PortalRefreshToken.portal_user_id == pu.id).delete()
+        revoke_access_tokens(db, ClientPortalUser, pu.id)
     if body.active is not None:
         pu.active = body.active
         if not body.active:
             db.query(PortalRefreshToken).filter(PortalRefreshToken.portal_user_id == pu.id).delete()
+            revoke_access_tokens(db, ClientPortalUser, pu.id)
 
     db.commit()
     db.refresh(pu)

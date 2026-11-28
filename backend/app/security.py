@@ -1,4 +1,5 @@
 import hashlib
+import time
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -36,9 +37,25 @@ def hash_token(raw: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
 def create_access_token(user_id: int) -> str:
     expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    return jwt.encode({"sub": str(user_id), "exp": expire, "type": "access"}, SECRET_KEY, algorithm=ALGORITHM)
+    # "ia" = issued-at in ms. A password change records a cut-off time on the account; tokens
+    # issued before it are refused even though their signature and expiry are still good.
+    return jwt.encode({"sub": str(user_id), "exp": expire, "type": "access", "ia": _now_ms()},
+                      SECRET_KEY, algorithm=ALGORITHM)
+
+
+def revoke_access_tokens(db: Session, model, row_id: int) -> None:
+    """Invalidate every access token already issued to this account (User or ClientPortalUser)."""
+    db.query(model).filter(model.id == row_id).update({"sessions_revoked_ms": _now_ms()}, synchronize_session=False)
+
+
+def _revoked(payload: dict, account) -> bool:
+    return int(payload.get("ia", 0)) < int(account.sessions_revoked_ms or 0)
 
 
 def create_2fa_pending_token(user_id: int) -> str:
@@ -84,7 +101,7 @@ def get_current_user(
         raise exc
 
     user = db.query(User).filter(User.id == user_id, User.active == True).first()
-    if not user:
+    if not user or _revoked(payload, user):
         raise exc
     return user
 
@@ -97,7 +114,8 @@ def require_admin(current_user: User = Depends(get_current_user)) -> User:
 
 def create_portal_access_token(portal_user_id: int) -> str:
     expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    return jwt.encode({"sub": str(portal_user_id), "exp": expire, "type": "portal"}, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode({"sub": str(portal_user_id), "exp": expire, "type": "portal", "ia": _now_ms()},
+                      SECRET_KEY, algorithm=ALGORITHM)
 
 
 def get_portal_user(
@@ -115,6 +133,6 @@ def get_portal_user(
         raise exc
 
     pu = db.query(ClientPortalUser).filter(ClientPortalUser.id == portal_user_id, ClientPortalUser.active == True).first()
-    if not pu:
+    if not pu or _revoked(payload, pu):
         raise exc
     return pu

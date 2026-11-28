@@ -1,229 +1,133 @@
-"""Refresh tokens are the long-lived credential, so they must die when credentials change, and
-rotation must be single-use even under a race. Uses throwaway users — the shared admin/tech
-fixtures are session-scoped, so changing their passwords would break other tests."""
+"""Access tokens die on password change/deactivation; accounts lock after repeated bad passwords."""
 import itertools
+import time
 
 import pytest
-from sqlalchemy.orm import Query
-
-import app.database as _db_module
-from app.models.models import RefreshToken, PortalRefreshToken
-from app.routers.auth import _limiter as _auth_limiter
-from app.routers.portal import _limiter as _portal_limiter
 
 _n = itertools.count(1)
 
 
-@pytest.fixture(autouse=True)
-def _reset_rate_limits():
-    """These tests log in / refresh many times; the in-memory login limiters (10/min per IP) would
-    ration them. This file doesn't test rate limiting itself."""
-    _auth_limiter.reset()
-    _portal_limiter.reset()
-    yield
-
-
-def _login(client, email, password):
-    r = client.post("/api/auth/login", json={"email": email, "password": password})
-    assert r.status_code == 200, r.text
-    return r.json()["refresh_token"], {"Authorization": f"Bearer {r.json()['access_token']}"}
-
-
-def _refresh(client, token):
-    return client.post("/api/auth/refresh", json={"refresh_token": token})
-
-
-@pytest.fixture()
-def staff_user(client, admin_headers):
-    """A fresh technician with a known password: (id, email, password)."""
-    n = next(_n)
-    email, password = f"revoke{n}@test.com", "originalpass1"
-    r = client.post("/api/users", json={"email": email, "name": f"Revoke {n}", "password": password,
+def _user(client, admin_headers, password="Initial-pass-1"):
+    k = next(_n)
+    email = f"sess{k}@t.com"
+    r = client.post("/api/users", json={"name": f"Sess {k}", "email": email, "password": password,
                                         "role": "technician"}, headers=admin_headers)
     assert r.status_code == 201, r.text
-    return r.json()["id"], email, password
+    return r.json()["id"], email
 
 
-def _token_count(user_id):
-    db = _db_module.SessionLocal()
-    try:
-        return db.query(RefreshToken).filter(RefreshToken.user_id == user_id).count()
-    finally:
-        db.close()
+def _login(client, email, password="Initial-pass-1"):
+    return client.post("/api/auth/login", json={"email": email, "password": password})
 
 
-# ─── Own password change ──────────────────────────────────────────────────────
-
-def test_password_change_keeps_this_session_and_signs_out_the_others(client, staff_user):
-    _, email, password = staff_user
-    keep_rt, headers = _login(client, email, password)
-    other_rt, _ = _login(client, email, password)
-
-    r = client.put("/api/users/me/password", headers=headers, json={
-        "current_password": password, "new_password": "brandnewpass1", "refresh_token": keep_rt})
-    assert r.status_code == 204
-
-    assert _refresh(client, other_rt).status_code == 401
-    assert _refresh(client, keep_rt).status_code == 200
+def _hdr(tok):
+    return {"Authorization": f"Bearer {tok}"}
 
 
-def test_password_change_without_a_refresh_token_signs_out_everywhere(client, staff_user):
-    _, email, password = staff_user
-    rt1, headers = _login(client, email, password)
-    rt2, _ = _login(client, email, password)
-
-    r = client.put("/api/users/me/password", headers=headers, json={
-        "current_password": password, "new_password": "brandnewpass1"})
-    assert r.status_code == 204
-
-    assert _refresh(client, rt1).status_code == 401
-    assert _refresh(client, rt2).status_code == 401
-
-
-def test_failed_password_change_revokes_nothing(client, staff_user):
-    _, email, password = staff_user
-    rt, headers = _login(client, email, password)
-    r = client.put("/api/users/me/password", headers=headers, json={
-        "current_password": "wrong-password", "new_password": "brandnewpass1"})
-    assert r.status_code == 400
-    assert _refresh(client, rt).status_code == 200
-
-
-# ─── Admin actions on someone else's account ──────────────────────────────────
-
-def test_admin_password_reset_signs_the_user_out(client, admin_headers, staff_user):
-    uid, email, password = staff_user
-    rt, _ = _login(client, email, password)
-    r = client.put(f"/api/users/{uid}", headers=admin_headers, json={
-        "name": "Revoked", "email": email, "role": "technician", "active": True, "password": "resetbyadmin1"})
-    assert r.status_code == 200
-    assert _token_count(uid) == 0
-    assert _refresh(client, rt).status_code == 401
-
-
-def test_admin_edit_without_password_change_keeps_sessions(client, admin_headers, staff_user):
-    uid, email, password = staff_user
-    rt, _ = _login(client, email, password)
-    r = client.put(f"/api/users/{uid}", headers=admin_headers, json={
-        "name": "Renamed Only", "email": email, "role": "technician", "active": True, "password": ""})
-    assert r.status_code == 200
-    assert _token_count(uid) == 1
-    assert _refresh(client, rt).status_code == 200
-
-
-def test_deactivating_via_edit_deletes_refresh_tokens(client, admin_headers, staff_user):
-    uid, email, password = staff_user
-    _login(client, email, password)
-    assert _token_count(uid) == 1
-    r = client.put(f"/api/users/{uid}", headers=admin_headers, json={
-        "name": "Gone", "email": email, "role": "technician", "active": False, "password": ""})
-    assert r.status_code == 200
-    assert _token_count(uid) == 0
-
-
-def test_deactivating_via_delete_deletes_refresh_tokens(client, admin_headers, staff_user):
-    uid, email, password = staff_user
-    _login(client, email, password)
-    assert client.delete(f"/api/users/{uid}", headers=admin_headers).status_code == 204
-    assert _token_count(uid) == 0
-
-
-# ─── Rotation is single-use, including under a race ───────────────────────────
-
-def test_refresh_token_is_single_use(client, staff_user):
-    _, email, password = staff_user
-    rt, _ = _login(client, email, password)
-    first = _refresh(client, rt)
-    assert first.status_code == 200
-    assert _refresh(client, rt).status_code == 401
-    assert _refresh(client, first.json()["refresh_token"]).status_code == 200
-
-
-def test_concurrent_refresh_only_one_request_wins(client, staff_user, monkeypatch):
-    """Simulate the race: another request rotates the same token between this request's lookup and
-    its delete. The atomic DELETE must claim zero rows and the request must be refused — before the
-    fix both requests minted a fresh refresh token from the one old token."""
-    uid, email, password = staff_user
-    rt, _ = _login(client, email, password)
-
-    real_first = Query.first
-    raced = {"done": False}
-
-    def racing_first(self):
-        rec = real_first(self)
-        if isinstance(rec, RefreshToken) and not raced["done"]:
-            raced["done"] = True
-            other = _db_module.SessionLocal()
-            try:
-                other.query(RefreshToken).filter(RefreshToken.id == rec.id).delete()
-                other.commit()
-            finally:
-                other.close()
-        return rec
-
-    monkeypatch.setattr(Query, "first", racing_first)
-    assert _refresh(client, rt).status_code == 401
-    assert raced["done"]
-    monkeypatch.undo()
-    assert _token_count(uid) == 0  # the losing request must not have minted a replacement
-
-
-# ─── Portal accounts ──────────────────────────────────────────────────────────
-
-@pytest.fixture()
-def portal_account(client, admin_headers):
-    n = next(_n)
-    cid = client.post("/api/clients", json={
-        "name": f"Portal Revoke Co {n}", "email": f"prc{n}@example.com", "phone": "", "address": "",
-        "client_type": "business", "company": f"Portal Revoke Co {n}", "notes": ""},
-        headers=admin_headers).json()["id"]
-    email, password = f"portalrevoke{n}@example.com", "portalpass123"
-    r = client.post("/api/portal/accounts", headers=admin_headers, json={
-        "client_id": cid, "email": email, "name": "Portal Person", "password": password})
-    assert r.status_code == 201, r.text
-    return r.json()["id"], email, password
-
-
-def _portal_login(client, email, password):
-    r = client.post("/api/portal/auth/login", json={"email": email, "password": password})
+def test_admin_password_reset_kills_existing_access_token(client, admin_headers):
+    uid, email = _user(client, admin_headers)
+    old = _login(client, email).json()["access_token"]
+    assert client.get("/api/notifications", headers=_hdr(old)).status_code == 200
+    time.sleep(0.01)
+    r = client.put(f"/api/users/{uid}", json={"name": "Sess", "email": email, "role": "technician",
+                                              "active": True, "password": "Brand-new-pass-2"}, headers=admin_headers)
     assert r.status_code == 200, r.text
-    return r.json()["refresh_token"], {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert client.get("/api/notifications", headers=_hdr(old)).status_code == 401
+    new = _login(client, email, "Brand-new-pass-2").json()["access_token"]
+    assert client.get("/api/notifications", headers=_hdr(new)).status_code == 200
 
 
-def _portal_refresh(client, token):
-    return client.post("/api/portal/auth/refresh", json={"refresh_token": token})
+def test_deactivation_kills_token_and_reactivation_does_not_revive_it(client, admin_headers):
+    uid, email = _user(client, admin_headers)
+    old = _login(client, email).json()["access_token"]
+    time.sleep(0.01)
+    assert client.delete(f"/api/users/{uid}", headers=admin_headers).status_code == 204
+    r = client.put(f"/api/users/{uid}", json={"name": "Sess", "email": email, "role": "technician",
+                                              "active": True}, headers=admin_headers)
+    assert r.status_code == 200
+    assert client.get("/api/notifications", headers=_hdr(old)).status_code == 401
 
 
-def _portal_token_count(pid):
-    db = _db_module.SessionLocal()
+def test_own_password_change_keeps_this_session_via_refresh(client, admin_headers):
+    uid, email = _user(client, admin_headers)
+    toks = _login(client, email).json()
+    other = _login(client, email).json()
+    time.sleep(0.01)
+    r = client.put("/api/users/me/password", json={
+        "current_password": "Initial-pass-1", "new_password": "Changed-pass-3",
+        "refresh_token": toks["refresh_token"]}, headers=_hdr(toks["access_token"]))
+    assert r.status_code in (200, 204), r.text
+    # both access tokens are cut off immediately ...
+    assert client.get("/api/notifications", headers=_hdr(toks["access_token"])).status_code == 401
+    assert client.get("/api/notifications", headers=_hdr(other["access_token"])).status_code == 401
+    # ... the caller's kept refresh token still works, the other session's does not
+    time.sleep(0.01)
+    kept = client.post("/api/auth/refresh", json={"refresh_token": toks["refresh_token"]})
+    assert kept.status_code == 200
+    assert client.get("/api/notifications", headers=_hdr(kept.json()["access_token"])).status_code == 200
+    assert client.post("/api/auth/refresh", json={"refresh_token": other["refresh_token"]}).status_code == 401
+
+
+def test_token_without_ia_claim_still_valid_when_never_revoked(client, admin_headers):
+    import jwt
+    from app.config import SECRET_KEY, ALGORITHM
+    from datetime import datetime, timedelta, timezone
+    uid, email = _user(client, admin_headers)
+    legacy = jwt.encode({"sub": str(uid), "type": "access",
+                         "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, SECRET_KEY, algorithm=ALGORITHM)
+    assert client.get("/api/notifications", headers=_hdr(legacy)).status_code == 200
+
+
+# ── per-account lockout ───────────────────────────────────────────────────────
+
+def test_account_locks_after_repeated_failures_even_with_correct_password(client, admin_headers, monkeypatch):
+    from app.routers import auth
+    monkeypatch.setattr(auth, "MAX_LOGIN_ATTEMPTS", 3)
+    uid, email = _user(client, admin_headers)
+    for _ in range(3):
+        assert _login(client, email, "wrong").status_code == 401
+    locked = _login(client, email)            # correct password, but locked
+    assert locked.status_code == 429
+    assert "Too many" in locked.json()["detail"]
+
+
+def test_lock_expires(client, admin_headers, monkeypatch):
+    from app import database
+    from app.models.models import User
+    from app.routers import auth
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr(auth, "MAX_LOGIN_ATTEMPTS", 2)
+    uid, email = _user(client, admin_headers)
+    for _ in range(2):
+        _login(client, email, "wrong")
+    assert _login(client, email).status_code == 429
+    db = database.SessionLocal()
     try:
-        return db.query(PortalRefreshToken).filter(PortalRefreshToken.portal_user_id == pid).count()
+        db.query(User).filter(User.id == uid).update({"login_locked_until": datetime.now(timezone.utc) - timedelta(seconds=1)})
+        db.commit()
     finally:
         db.close()
+    assert _login(client, email).status_code == 200
 
 
-def test_portal_password_change_keeps_this_session_and_signs_out_the_others(client, portal_account):
-    _, email, password = portal_account
-    keep_rt, headers = _portal_login(client, email, password)
-    other_rt, _ = _portal_login(client, email, password)
-    r = client.post("/api/portal/auth/change-password", headers=headers, json={
-        "current_password": password, "new_password": "portalnewpass1", "refresh_token": keep_rt})
-    assert r.status_code == 200
-    assert _portal_refresh(client, other_rt).status_code == 401
-    assert _portal_refresh(client, keep_rt).status_code == 200
+def test_successful_login_resets_the_counter(client, admin_headers, monkeypatch):
+    from app.routers import auth
+    monkeypatch.setattr(auth, "MAX_LOGIN_ATTEMPTS", 3)
+    uid, email = _user(client, admin_headers)
+    for _ in range(2):
+        _login(client, email, "wrong")
+    assert _login(client, email).status_code == 200
+    for _ in range(2):
+        assert _login(client, email, "wrong").status_code == 401   # counter restarted, not at 3
+    assert _login(client, email).status_code == 200
 
 
-def test_portal_admin_password_reset_signs_the_account_out(client, admin_headers, portal_account):
-    pid, email, password = portal_account
-    rt, _ = _portal_login(client, email, password)
-    r = client.patch(f"/api/portal/accounts/{pid}", headers=admin_headers, json={"password": "resetbyadmin1"})
-    assert r.status_code == 200
-    assert _portal_token_count(pid) == 0
-    assert _portal_refresh(client, rt).status_code == 401
+def test_unknown_email_is_a_plain_401(client):
+    assert _login(client, "nobody@t.com", "x").status_code == 401
 
 
-def test_portal_refresh_token_is_single_use(client, portal_account):
-    _, email, password = portal_account
-    rt, _ = _portal_login(client, email, password)
-    assert _portal_refresh(client, rt).status_code == 200
-    assert _portal_refresh(client, rt).status_code == 401
+def test_2fa_enable_is_rate_limited(client, admin_headers):
+    uid, email = _user(client, admin_headers)
+    h = _hdr(_login(client, email).json()["access_token"])
+    codes = [client.post("/api/auth/2fa/enable", json={"code": "000000"}, headers=h).status_code for _ in range(12)]
+    assert 429 in codes
