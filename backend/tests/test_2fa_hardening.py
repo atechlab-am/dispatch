@@ -99,9 +99,13 @@ def test_unreadable_secret_fails_closed(client, enrolled):
 # ─── Single-use codes ─────────────────────────────────────────────────────────
 
 def test_the_code_used_to_enable_cannot_log_in(client, enrolled):
-    email, password, _h, secret, _c, _uid = enrolled
-    # enrollment consumed the current step's code
-    assert _second_step(client, _pending(client, email, password), _code(secret)).status_code == 401
+    email, password, _h, secret, _c, uid = enrolled
+    # Enrollment recorded the step of the code it accepted. Rebuild that exact code from the stored
+    # step rather than from the clock, which could have rolled into the next 30 s window by now.
+    used_step = _user(uid).totp_last_step
+    assert used_step is not None
+    used_code = pyotp.TOTP(secret).at(used_step * 30)
+    assert _second_step(client, _pending(client, email, password), used_code).status_code == 401
 
 
 def test_a_totp_code_cannot_be_replayed(client, enrolled):

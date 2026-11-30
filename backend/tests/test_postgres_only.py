@@ -1,0 +1,156 @@
+"""Behaviour that only exists on PostgreSQL: migrations, locks, concurrency, partial indexes.
+
+Skipped unless TEST_POSTGRES_URL points at a server (the whole suite then runs against it too).
+Migration tests use throwaway databases on that server, never the suite's own.
+"""
+import os
+import subprocess
+import sys
+import threading
+import uuid
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.engine import make_url
+
+PG_URL = os.environ.get("TEST_POSTGRES_URL", "")
+pytestmark = pytest.mark.skipif(not PG_URL, reason="needs TEST_POSTGRES_URL")
+
+BACKEND = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture()
+def scratch_db():
+    """An empty database on the test server; yields its URL and drops it afterwards."""
+    name = f"scratch_{uuid.uuid4().hex[:10]}"
+    admin = sa.create_engine(PG_URL, isolation_level="AUTOCOMMIT")
+    with admin.connect() as c:
+        c.execute(sa.text(f'CREATE DATABASE "{name}"'))
+    url = make_url(PG_URL).set(database=name).render_as_string(hide_password=False)
+    yield url
+    with admin.connect() as c:
+        c.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+    admin.dispose()
+
+
+def _alembic(url, *args):
+    env = {**os.environ, "DATABASE_URL": url, "SECRET_KEY": "x"}
+    return subprocess.run([sys.executable, "-m", "alembic", *args], cwd=BACKEND, env=env,
+                          capture_output=True, text=True)
+
+
+# ── migrations ────────────────────────────────────────────────────────────────
+
+def test_migrations_upgrade_downgrade_upgrade(scratch_db):
+    for args in (("upgrade", "head"), ("downgrade", "base"), ("upgrade", "head")):
+        r = _alembic(scratch_db, *args)
+        assert r.returncode == 0, f"alembic {' '.join(args)} failed:\n{r.stderr[-1500:]}"
+
+
+def test_each_migration_downgrades_one_step(scratch_db):
+    """Walk down from head one revision at a time, so a broken downgrade names its revision."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    cfg = Config(str(BACKEND / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND / "migrations"))
+    revisions = [s.revision for s in ScriptDirectory.from_config(cfg).walk_revisions()]  # head first
+    assert _alembic(scratch_db, "upgrade", "head").returncode == 0
+    for rev in revisions:
+        r = _alembic(scratch_db, "downgrade", "-1")
+        assert r.returncode == 0, f"downgrading {rev} failed:\n{r.stderr[-1500:]}"
+
+
+def test_models_and_migrations_agree_on_structure(scratch_db):
+    """No table or column exists in only one of the models and the migrated schema. (Index and enum
+    type cosmetics are ignored: those differences predate this check.)"""
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+    from app.database import Base
+    import app.models.models  # noqa: F401
+    assert _alembic(scratch_db, "upgrade", "head").returncode == 0
+    engine = sa.create_engine(scratch_db)
+    with engine.connect() as c:
+        diff = compare_metadata(MigrationContext.configure(c, opts={"compare_type": False}), Base.metadata)
+    engine.dispose()
+    flat = [d for item in diff for d in (item if isinstance(item, list) else [item])]
+    structural = [d for d in flat if d[0] in ("add_table", "remove_table", "add_column", "remove_column")]
+    assert not structural, structural
+
+
+def test_concurrent_migration_runs_do_not_collide(scratch_db):
+    procs = [subprocess.Popen([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=BACKEND,
+                              env={**os.environ, "DATABASE_URL": scratch_db, "SECRET_KEY": "x"},
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(3)]
+    results = [(p.wait(), p.stderr.read()) for p in procs]
+    assert all(code == 0 for code, _ in results), [err[-800:] for code, err in results if code]
+    out = _alembic(scratch_db, "current")
+    assert "(head)" in out.stdout + out.stderr
+
+
+# ── locks and concurrency ─────────────────────────────────────────────────────
+
+def test_job_lock_excludes_a_second_holder_and_releases(monkeypatch):
+    import app.database as database
+    from app.joblock import job_lock
+    engine = sa.create_engine(PG_URL)
+    monkeypatch.setattr(database, "engine", engine)
+    with job_lock("pg-test-job") as first:
+        assert first is True
+        with job_lock("pg-test-job") as second:
+            assert second is False
+        with job_lock("a-different-job") as other:
+            assert other is True
+    with job_lock("pg-test-job") as again:
+        assert again is True
+    engine.dispose()
+
+
+def test_concurrent_id_allocation_is_unique_and_gap_free():
+    from app.ids import next_id
+    from app.models.models import Ticket
+    from sqlalchemy.orm import sessionmaker
+    engine = sa.create_engine(PG_URL, pool_size=20)
+    Session = sessionmaker(bind=engine)
+    got, errors = [], []
+
+    def worker():
+        db = Session()
+        try:
+            got.append(next_id(db, Ticket, "PGX"))
+            db.commit()
+        except Exception as e:   # noqa: BLE001
+            errors.append(e)
+            db.rollback()
+        finally:
+            db.close()
+
+    threads = [threading.Thread(target=worker) for _ in range(20)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    engine.dispose()
+    assert not errors, errors
+    assert len(set(got)) == 20
+    nums = sorted(int(x.rsplit("-", 1)[1]) for x in got)
+    assert nums == list(range(nums[0], nums[0] + 20))
+
+
+def test_only_one_running_timer_per_ticket_is_enforced_by_the_database(scratch_db):
+    """Migration 0048's partial unique index (not part of the SQLAlchemy models)."""
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import sessionmaker
+    from app.models.models import HourLog, Ticket, TicketStatus, ClientType
+    assert _alembic(scratch_db, "upgrade", "head").returncode == 0
+    engine = sa.create_engine(scratch_db)
+    Session = sessionmaker(bind=engine)
+    with Session() as db:
+        db.add(Ticket(id="T-1", client_type=ClientType.business, client_name="c", client_email="c@c.com",
+                      title="t", description="", status=TicketStatus.open, priority="Medium"))
+        db.commit()
+        db.add_all([HourLog(ticket_id="T-1", is_running=True), HourLog(ticket_id="T-1", is_running=False),
+                    HourLog(ticket_id="T-1", is_running=False)])   # any number of stopped timers is fine
+        db.commit()
+        db.add(HourLog(ticket_id="T-1", is_running=True))
+        with pytest.raises(IntegrityError):
+            db.commit()
+    engine.dispose()

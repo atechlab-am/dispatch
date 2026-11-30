@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.69.0] — 2026-11-28
+
+### Added — PostgreSQL test coverage and migration safety (#25, #26)
+- The whole backend suite can now run against PostgreSQL: set `TEST_POSTGRES_URL` (CI runs it as a second
+  job next to the SQLite one, and the release gate waits for both). 936 tests pass on both.
+- New `tests/test_postgres_only.py`: migrations upgrade → downgrade to base → upgrade; every migration
+  downgrades one step at a time (a failure names the revision); models and migrated schema agree on
+  tables and columns; three simultaneous `alembic upgrade head` runs all succeed; the advisory job lock
+  excludes a second holder; 20 concurrent ID allocations are unique and gap-free; the database refuses a
+  second running timer on a ticket.
+- `alembic upgrade head` now takes a PostgreSQL advisory lock, so two containers starting together no
+  longer run the same migrations at once (the second waits, then finds nothing to do).
+
+### Fixed
+- Migration 0052's downgrade also dropped four indexes owned by earlier migrations, which made a full
+  downgrade to base fail at 0028. It now leaves them alone.
+- `test_the_code_used_to_enable_cannot_log_in` could fail when the 30-second authenticator window rolled
+  over mid-test; it now derives the code from the stored step instead of the clock.
+
 ## [1.68.0] — 2026-11-28
 
 ### Security — nginx and container hardening (#9, #10)

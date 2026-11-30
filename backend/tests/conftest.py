@@ -9,6 +9,11 @@ TEST_DB_URL = f"sqlite:///{TEST_DB_PATH}"
 
 _upload_dir = tempfile.mkdtemp(prefix="dispatch_test_uploads_")
 
+# Set TEST_POSTGRES_URL to run the whole suite against PostgreSQL instead of SQLite (CI does both).
+PG_URL = os.environ.get("TEST_POSTGRES_URL", "")
+if PG_URL:
+    TEST_DB_URL = PG_URL
+
 os.environ["DATABASE_URL"] = TEST_DB_URL
 os.environ["SECRET_KEY"] = "test-secret-key-not-for-production"
 os.environ["UPLOAD_DIR"] = _upload_dir
@@ -21,7 +26,7 @@ from fastapi.testclient import TestClient
 # Patch the module-level engine before main.py imports it so lifespan uses the test DB
 import app.database as _db_module
 
-TEST_ENGINE = create_engine(TEST_DB_URL, connect_args={"check_same_thread": False})
+TEST_ENGINE = create_engine(TEST_DB_URL, **({} if PG_URL else {"connect_args": {"check_same_thread": False}}))
 _db_module.engine = TEST_ENGINE
 _db_module.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=TEST_ENGINE)
 
@@ -41,6 +46,8 @@ def override_get_db():
 
 @pytest.fixture(scope="session", autouse=True)
 def setup_db():
+    if PG_URL:
+        Base.metadata.drop_all(bind=TEST_ENGINE)   # leftovers from an interrupted run
     Base.metadata.create_all(bind=TEST_ENGINE)
     db = _db_module.SessionLocal()
     db.add(User(
@@ -59,6 +66,7 @@ def setup_db():
     db.close()
     yield
     Base.metadata.drop_all(bind=TEST_ENGINE)
+    TEST_ENGINE.dispose()
     os.unlink(TEST_DB_PATH)
 
 

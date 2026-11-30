@@ -53,6 +53,14 @@ INDEXES = [
 ]
 
 
+# Created by earlier migrations (0008, 0026, 0028), which drop them in their own downgrades; this
+# migration's downgrade must leave them alone.
+OWNED_ELSEWHERE = {
+    ("quotes", "client_id"), ("quote_lines", "quote_id"),
+    ("recurring_invoice_lines", "recurring_invoice_id"), ("invoice_payments", "invoice_id"),
+}
+
+
 def _existing(insp, table):
     return {i["name"] for i in insp.get_indexes(table)}
 
@@ -70,6 +78,8 @@ def upgrade():
 def downgrade():
     insp = sa.inspect(op.get_bind())
     for table, column in INDEXES:
+        if (table, column) in OWNED_ELSEWHERE:
+            continue
         name = f"ix_{table}_{column}"
         if insp.has_table(table) and name in _existing(insp, table):
             op.drop_index(name, table_name=table)

@@ -9,6 +9,9 @@ import app.database as _db_module
 from app import tasks
 from app.models.models import BackupRun, RecurringInvoice, RecurringTicket, Ticket
 
+sqlite_only = pytest.mark.skipif(bool(os.environ.get("TEST_POSTGRES_URL")),
+                                 reason="asserts SQLite semantics; on PostgreSQL the advisory lock decides what is orphaned")
+
 LONG_AGO = datetime(2020, 1, 1, tzinfo=timezone.utc)
 
 
@@ -195,6 +198,7 @@ def test_manual_backup_refuses_to_run_while_another_backup_holds_the_lock(db, mo
     assert "already running" in db.get(BackupRun, run_id).error
 
 
+@sqlite_only
 def test_triggering_a_backup_while_one_is_running_is_a_409(client, admin_headers, db, monkeypatch):
     started = []
     monkeypatch.setattr("app.routers.backups.threading.Thread", lambda **kw: started.append(kw) or type("T", (), {"start": lambda self: None})())
@@ -215,6 +219,7 @@ def test_triggering_a_backup_clears_a_stale_orphan_first(client, admin_headers, 
 
 # ─── Orphan sweep ─────────────────────────────────────────────────────────────
 
+@sqlite_only
 def test_sqlite_sweep_only_fails_old_running_rows(db):
     fresh = _running_run(db, age=timedelta(minutes=5))
     old = _running_run(db, age=timedelta(hours=tasks.STALE_BACKUP_HOURS + 1))
