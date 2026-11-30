@@ -326,6 +326,20 @@ describe("SettingsPage — Security tab (2FA)", () => {
     expect(showToast).toHaveBeenCalledWith("Two-factor authentication disabled.", "ok");
   });
 
+  it("shows how many backup codes are left, and warns when they run low", async () => {
+    me.mockResolvedValue({ id: 2, totp_enabled: true, backup_codes_remaining: 7 });
+    const { unmount } = render(<SettingsPage user={techUser} showToast={() => {}} features={{ two_factor_auth: true }} />);
+    fireEvent.click(screen.getByRole("button", { name: /Security/i }));
+    expect(await screen.findByText(/Backup codes remaining:/i)).toHaveTextContent("Backup codes remaining: 7");
+    expect(screen.queryByText(/running low/i)).not.toBeInTheDocument();
+    unmount();
+
+    me.mockResolvedValue({ id: 2, totp_enabled: true, backup_codes_remaining: 2 });
+    render(<SettingsPage user={techUser} showToast={() => {}} features={{ two_factor_auth: true }} />);
+    fireEvent.click(screen.getByRole("button", { name: /Security/i }));
+    expect(await screen.findByText(/running low/i)).toBeInTheDocument();
+  });
+
   it("asks for an authenticator code as well as the password to disable, and surfaces the server's error", async () => {
     me.mockResolvedValue({ id: 2, totp_enabled: true });
     disable2fa.mockRejectedValue({ response: { data: { detail: "Invalid authentication code" } } });

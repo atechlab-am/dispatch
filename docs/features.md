@@ -168,7 +168,7 @@
 - Slug format validated server-side; CORS locked to required methods and headers
 - Ticket CSV export restricted to admin role
 - All queries use SQLAlchemy ORM (no raw SQL)
-- **Two-factor authentication (2FA)** — optional TOTP-based 2FA per staff account (Settings → Security): QR-code enrollment, 10 one-time backup codes, disable requires your password **and** an authenticator/backup code. Secrets are encrypted at rest, each code works once, and 5 wrong codes lock the 2FA step for 15 minutes. Off by default (`FEATURE_2FA=false`) — must be explicitly turned on
+- **Two-factor authentication (2FA)** — optional TOTP-based 2FA per staff account (Settings → Security): QR-code enrollment, 10 one-time backup codes, disable requires your password **and** an authenticator/backup code. Secrets are encrypted at rest (with `TOTP_ENCRYPTION_KEY` if set, otherwise a key derived from `SECRET_KEY`; see the rotation steps in `.env.example`), Settings → Security shows how many backup codes are left, each code works once, and 5 wrong codes lock the 2FA step for 15 minutes. Off by default (`FEATURE_2FA=false`) — must be explicitly turned on
 
 ### Feature Toggles
 Each feature below can be turned off independently via env vars. A disabled feature's API returns 503 and its nav item/tab/section disappears from the UI:

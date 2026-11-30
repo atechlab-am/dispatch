@@ -1116,6 +1116,7 @@ function BackupTab({ showToast }) {
 // ─── Security (2FA) tab ────────────────────────────────────────────────────────
 function SecurityTab({ showToast }) {
   const [totpEnabled, setTotpEnabled] = useState(null); // null = loading
+  const [codesLeft, setCodesLeft] = useState(null); // unused backup codes; null = unknown
   const [setupData, setSetupData] = useState(null); // { secret, qr_code } while enrolling
   const [code, setCode] = useState("");
   const [backupCodes, setBackupCodes] = useState(null); // shown once right after enabling
@@ -1125,7 +1126,7 @@ function SecurityTab({ showToast }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    me().then(u => setTotpEnabled(u.totp_enabled)).catch(() => setTotpEnabled(false));
+    me().then(u => { setTotpEnabled(u.totp_enabled); setCodesLeft(u.backup_codes_remaining ?? null); }).catch(() => setTotpEnabled(false));
   }, []);
 
   const handleStartSetup = async () => {
@@ -1143,6 +1144,7 @@ function SecurityTab({ showToast }) {
     try {
       const { backup_codes } = await enable2fa(code.trim());
       setBackupCodes(backup_codes);
+      setCodesLeft(backup_codes.length);
       setSetupData(null);
       setCode("");
       setTotpEnabled(true);
@@ -1194,6 +1196,12 @@ function SecurityTab({ showToast }) {
           <span className="dispatch-pill" style={{ background: "#d1fae5", color: "#065f46", borderRadius: 20, padding: "3px 12px", fontSize: 12, fontWeight: 700 }}>Enabled</span>
           <span style={{ fontSize: 13, color: brand.muted }}>Two-factor authentication is protecting your account.</span>
         </div>
+        {codesLeft !== null && (
+          <div style={{ fontSize: 13, marginBottom: 16, color: codesLeft <= 3 ? brand.danger : brand.muted }}>
+            Backup codes remaining: <strong>{codesLeft}</strong>
+            {codesLeft <= 3 && " — running low. Disable and re-enable two-factor auth to get a fresh set of 10."}
+          </div>
+        )}
         {!showDisableForm ? (
           <Btn variant="danger" small onClick={() => setShowDisableForm(true)}>Disable Two-Factor Auth</Btn>
         ) : (

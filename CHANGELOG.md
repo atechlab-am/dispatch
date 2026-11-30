@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.72.0] — 2026-11-30
+
+### Added — 2FA follow-ups
+- Optional `TOTP_ENCRYPTION_KEY` (32+ characters) encrypts stored 2FA secrets independently of `SECRET_KEY`, so
+  rotating `SECRET_KEY` no longer forces everyone to re-enroll. Unset, behaviour is unchanged. Setting it does not
+  lock anyone out: secrets encrypted under `SECRET_KEY` (or any `TOTP_ENCRYPTION_KEY_OLD` value) still decrypt and
+  are re-encrypted under the new key the next time the user passes a 2FA check. To rotate, move the current key to
+  `TOTP_ENCRYPTION_KEY_OLD` and set the new one. A key shorter than 32 characters stops the app at startup.
+- `/auth/me` returns `backup_codes_remaining` (2FA users only) and Settings → Security shows it, with a warning
+  at 3 or fewer.
+
 ## [1.71.0] — 2026-11-30
 
 ### Changed — failing recurring schedules are paused

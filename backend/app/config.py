@@ -98,3 +98,15 @@ FEATURE_LEADS: bool = os.environ.get("FEATURE_LEADS", "true").lower() == "true"
 # behavior for every existing deployment on upgrade.
 FEATURE_2FA: bool = os.environ.get("FEATURE_2FA", "false").lower() == "true"
 
+# Key that encrypts stored TOTP secrets. Optional: when unset it is derived from SECRET_KEY, as before, so
+# rotating SECRET_KEY would force every user to re-enroll. Set it to keep that independent. To rotate it, put
+# the current value in TOTP_ENCRYPTION_KEY_OLD (comma-separated for several) and the new one in
+# TOTP_ENCRYPTION_KEY; secrets are re-encrypted with the new key as each user next passes a 2FA check, after
+# which the old value can be removed.
+TOTP_ENCRYPTION_KEY: str = os.environ.get("TOTP_ENCRYPTION_KEY", "").strip()
+TOTP_ENCRYPTION_KEY_OLD: list[str] = [k.strip() for k in os.environ.get("TOTP_ENCRYPTION_KEY_OLD", "").split(",") if k.strip()]
+for _name, _vals in (("TOTP_ENCRYPTION_KEY", [TOTP_ENCRYPTION_KEY] if TOTP_ENCRYPTION_KEY else []),
+                     ("TOTP_ENCRYPTION_KEY_OLD", TOTP_ENCRYPTION_KEY_OLD)):
+    if any(len(v) < 32 for v in _vals):
+        raise RuntimeError(f"{_name} must be at least 32 characters (try: openssl rand -hex 32)")
+

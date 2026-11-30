@@ -1,11 +1,13 @@
 """TOTP (time-based one-time password) helpers for staff 2FA.
 
-The base32 secret is encrypted at rest (Fernet, key derived from SECRET_KEY) in User.totp_secret —
-a database leak or backup alone no longer yields working authenticator secrets. Rows written before
-encryption existed hold the plain base32 string; they still work and are re-encrypted the next time
-the user passes a 2FA check. Rotating SECRET_KEY makes stored secrets undecryptable, so users would
-have to re-enroll 2FA (the same key already signs every session token). Backup codes are
-bcrypt-hashed since, unlike a TOTP secret, they're used exactly like a password.
+The base32 secret is encrypted at rest (Fernet) in User.totp_secret — a database leak or backup alone no
+longer yields working authenticator secrets. The key is TOTP_ENCRYPTION_KEY when set, otherwise derived from
+SECRET_KEY (the original behaviour). Decryption also tries the SECRET_KEY-derived key and every
+TOTP_ENCRYPTION_KEY_OLD value, so setting or rotating the key does not lock anyone out: a secret held under
+any key other than the current one is re-encrypted the next time the user passes a 2FA check
+(`needs_reencrypt`). Rows written before encryption existed hold the plain base32 string and are upgraded
+the same way. Backup codes are bcrypt-hashed since, unlike a TOTP secret, they're used exactly like a
+password.
 """
 import base64
 import hashlib
@@ -29,17 +31,37 @@ BACKUP_CODE_COUNT = 10
 _ENC_PREFIX = "enc1:"
 
 
-def _fernet() -> Fernet:
-    key = hashlib.sha256(b"dispatch-totp-secret-v1:" + config.SECRET_KEY.encode()).digest()
+def _fernet_for(material: str) -> Fernet:
+    key = hashlib.sha256(b"dispatch-totp-secret-v1:" + material.encode()).digest()
     return Fernet(base64.urlsafe_b64encode(key))
 
 
+def _primary_material() -> str:
+    return config.TOTP_ENCRYPTION_KEY or config.SECRET_KEY
+
+
+def _all_materials() -> list[str]:
+    """Current key first, then every key an existing secret might still be encrypted under."""
+    out = []
+    for m in [_primary_material(), config.SECRET_KEY, *config.TOTP_ENCRYPTION_KEY_OLD]:
+        if m not in out:
+            out.append(m)
+    return out
+
+
 def encrypt_secret(plain: str) -> str:
-    return _ENC_PREFIX + _fernet().encrypt(plain.encode()).decode()
+    return _ENC_PREFIX + _fernet_for(_primary_material()).encrypt(plain.encode()).decode()
 
 
 def is_encrypted(stored: str | None) -> bool:
     return bool(stored) and stored.startswith(_ENC_PREFIX)
+
+
+def _decrypt_with(stored: str, material: str) -> str | None:
+    try:
+        return _fernet_for(material).decrypt(stored[len(_ENC_PREFIX):].encode()).decode()
+    except InvalidToken:
+        return None
 
 
 def decrypt_secret(stored: str | None) -> str | None:
@@ -48,11 +70,22 @@ def decrypt_secret(stored: str | None) -> str | None:
         return None
     if not is_encrypted(stored):
         return stored
-    try:
-        return _fernet().decrypt(stored[len(_ENC_PREFIX):].encode()).decode()
-    except InvalidToken:
-        logger.error("Could not decrypt a stored TOTP secret — SECRET_KEY changed since it was enrolled?")
-        return None
+    for material in _all_materials():
+        plain = _decrypt_with(stored, material)
+        if plain is not None:
+            return plain
+    logger.error("Could not decrypt a stored TOTP secret — was TOTP_ENCRYPTION_KEY (or SECRET_KEY) changed "
+                 "without keeping the old value in TOTP_ENCRYPTION_KEY_OLD?")
+    return None
+
+
+def needs_reencrypt(stored: str | None) -> bool:
+    """True when the stored secret is plaintext or encrypted under anything but the current key."""
+    if not stored:
+        return False
+    if not is_encrypted(stored):
+        return True
+    return _decrypt_with(stored, _primary_material()) is None
 
 
 def generate_secret() -> str:
@@ -99,6 +132,16 @@ def generate_backup_codes() -> tuple[list[str], str]:
     codes = [secrets.token_hex(4) for _ in range(BACKUP_CODE_COUNT)]
     hashed = [hash_password(c) for c in codes]
     return codes, json.dumps(hashed)
+
+
+def backup_codes_remaining(stored_json: str | None) -> int:
+    """How many unused backup codes are left (the stored value is a JSON list of hashes)."""
+    if not stored_json:
+        return 0
+    try:
+        return len(json.loads(stored_json))
+    except ValueError:
+        return 0
 
 
 def consume_backup_code(stored_json: str, code: str) -> str | None:

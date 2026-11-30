@@ -65,7 +65,7 @@ def _check_second_factor(db: Session, user: User, code: str) -> bool:
         claimed = users.filter(or_(User.totp_last_step.is_(None), User.totp_last_step < step)).update(
             {User.totp_last_step: step}, synchronize_session=False)
         ok = bool(claimed)
-        if ok and not totp_lib.is_encrypted(user.totp_secret):
+        if ok and totp_lib.needs_reencrypt(user.totp_secret):
             users.update({User.totp_secret: totp_lib.encrypt_secret(secret)}, synchronize_session=False)
     else:
         remaining = totp_lib.consume_backup_code(user.backup_codes, code)
@@ -190,7 +190,10 @@ def refresh(request: Request, body: RefreshIn, db: Session = Depends(get_db)):
 
 @router.get("/me", response_model=UserOut)
 def me(current_user: User = Depends(get_current_user)):
-    return current_user
+    out = UserOut.model_validate(current_user)
+    if current_user.totp_enabled:
+        out.backup_codes_remaining = totp_lib.backup_codes_remaining(current_user.backup_codes)
+    return out
 
 
 @router.post("/logout")

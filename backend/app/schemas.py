@@ -44,6 +44,7 @@ class UserOut(BaseModel):
     role: str
     active: bool
     totp_enabled: bool = False
+    backup_codes_remaining: Optional[int] = None   # only filled in by /auth/me, and only with 2FA on
 
     model_config = {"from_attributes": True}
 
