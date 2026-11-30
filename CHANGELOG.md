@@ -7,6 +7,11 @@
   PostgreSQL it now takes a transaction-level advisory lock before the admin check, so the second request
   waits and then answers 409. New PostgreSQL-only test fires 8 simultaneous requests and expects exactly one 201.
 
+### Verified
+- Loaded the staff app and the client portal in headless Chromium behind the nginx CSP (setup, login, every
+  nav page and ~40 buttons/tabs per page, portal login, forced password change, tickets page): no CSP
+  violations and no console errors.
+
 ## [1.69.0] — 2026-11-28
 
 ### Added — PostgreSQL test coverage and migration safety (#25, #26)
