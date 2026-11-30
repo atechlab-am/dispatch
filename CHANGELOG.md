@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.73.0] — 2026-11-30
+
+### Added — admins are notified of account lockouts
+- When a staff account locks (10 wrong passwords, or 5 wrong 2FA codes) every active admin gets an in-app
+  notification (`account_locked`) naming the account, how long it is locked and the source IP. It fires once per
+  lock, never for unknown emails, and respects `FEATURE_NOTIFICATIONS`. Lockout can be used to deny a victim
+  access on purpose, so staff now see when it happens.
+
 ## [1.72.0] — 2026-11-30
 
 ### Added — 2FA follow-ups

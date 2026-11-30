@@ -6,7 +6,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models.models import User, RefreshToken
+from ..models.models import User, UserRole, RefreshToken
 from ..schemas import LoginIn, TokenOut, LoginResultOut, Verify2FAIn, RefreshIn, UserOut
 from ..security import (
     verify_password, hash_password, create_access_token, create_refresh_token,
@@ -14,7 +14,8 @@ from ..security import (
     create_2fa_pending_token, verify_2fa_pending_token,
 )
 from .. import config
-from ..ratelimit import limiter
+from ..notifications import create_notification
+from ..ratelimit import client_ip, limiter
 from .. import totp as totp_lib
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -37,7 +38,17 @@ MAX_2FA_ATTEMPTS = 5
 LOCKOUT_MINUTES = 15
 
 
-def _check_second_factor(db: Session, user: User, code: str) -> bool:
+def _notify_admins_of_lockout(db: Session, user: User, what: str, minutes: int, ip: str | None = None) -> None:
+    """Tell every active admin that an account just locked. Locking is also how someone can deny a victim
+    access by guessing wrongly on purpose, so staff should see it. Fires once per lock (the counter resets
+    when it trips and the account refuses attempts while locked). Added to the caller's transaction."""
+    where = f" from {ip}" if ip else ""
+    message = f"{user.name} ({user.email}) was locked out of {what} for {minutes} minutes after repeated failed attempts{where}"
+    for (uid,) in db.query(User.id).filter(User.role == UserRole.admin, User.active == True).all():  # noqa: E712
+        create_notification(db, user_id=uid, ticket_id=None, kind="account_locked", message=message[:500])
+
+
+def _check_second_factor(db: Session, user: User, code: str, ip: str | None = None) -> bool:
     """Validate a TOTP code or backup code for `user`. Returns True on success.
 
     - A TOTP code is single-use: its time step is claimed with a conditional UPDATE, so a replayed
@@ -85,6 +96,7 @@ def _check_second_factor(db: Session, user: User, code: str) -> bool:
     if user.totp_failed_attempts >= MAX_2FA_ATTEMPTS:
         users.update({User.totp_failed_attempts: 0,
                       User.totp_locked_until: now + timedelta(minutes=LOCKOUT_MINUTES)}, synchronize_session=False)
+        _notify_admins_of_lockout(db, user, "two-factor verification", LOCKOUT_MINUTES, ip)
     db.commit()
     return False
 
@@ -123,6 +135,7 @@ def login(request: Request, body: LoginIn, db: Session = Depends(get_db)):
             accounts.update({User.login_failed_attempts: 0,
                              User.login_locked_until: now + timedelta(minutes=LOGIN_LOCKOUT_MINUTES)},
                             synchronize_session=False)
+            _notify_admins_of_lockout(db, user, "sign-in", LOGIN_LOCKOUT_MINUTES, client_ip(request))
         db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
     if user.login_failed_attempts or user.login_locked_until:
@@ -145,7 +158,7 @@ def login_2fa(request: Request, body: Verify2FAIn, db: Session = Depends(get_db)
     if not user or not user.totp_enabled:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired login session")
 
-    if _check_second_factor(db, user, body.code):
+    if _check_second_factor(db, user, body.code, client_ip(request)):
         return _issue_tokens(db, user)
 
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication code")
