@@ -346,3 +346,116 @@ def test_checkout_amount_is_the_exact_balance_in_cents(client, admin_headers, pa
     payload["lines"] = [{"description": "Odd cents", "qty": 1, "unit_price": 0.57, "amount": 0.57}]   # 0.57*100 = 56.99999…
     assert client.put(f"/api/invoices/{iid}", headers=admin_headers, json=payload).status_code == 200
     assert _checkout_kwargs(client, paid_client_setup, monkeypatch)["unit_amount"] == 57
+
+
+# ─── Refunds, disputes and expired sessions ───────────────────────────────────
+
+def _attention(invoice_id):
+    from app import database
+    from app.models.models import Notification
+    db = database.SessionLocal()
+    try:
+        return [n.message for n in db.query(Notification).filter(Notification.kind == "invoice_payment_attention").all()
+                if invoice_id in n.message]
+    finally:
+        db.close()
+
+
+def _paid_via_stripe(client, setup, intent):
+    assert _post_event(client, _event(setup["invoice_id"], intent)).status_code == 200
+
+
+def _charge_refunded(intent, refunded=10000, total=10000, charge="ch_1"):
+    return {"type": "charge.refunded", "data": {"object": {
+        "id": charge, "payment_intent": intent, "amount": total, "amount_refunded": refunded}}}
+
+
+def test_a_refund_notifies_staff_once_and_leaves_the_ledger_alone(client, admin_headers, paid_client_setup, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    iid = paid_client_setup["invoice_id"]
+    _paid_via_stripe(client, paid_client_setup, "pi_refund")
+    assert _post_event(client, _charge_refunded("pi_refund")).status_code == 200
+    assert _post_event(client, _charge_refunded("pi_refund")).status_code == 200   # Stripe retry
+    msgs = _attention(iid)
+    assert len(msgs) == 1 and "refunded $100.00 of $100.00" in msgs[0]
+    assert len(_payments(client, admin_headers, iid)) == 1                          # accounting untouched
+    assert client.get(f"/api/invoices/{iid}", headers=admin_headers).json()["status"] == "Paid"
+
+
+def test_a_further_partial_refund_notifies_again(client, admin_headers, paid_client_setup, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    iid = paid_client_setup["invoice_id"]
+    _paid_via_stripe(client, paid_client_setup, "pi_partial")
+    _post_event(client, _charge_refunded("pi_partial", refunded=2500))
+    _post_event(client, _charge_refunded("pi_partial", refunded=6000))
+    assert len(_attention(iid)) == 2
+
+
+def test_a_zero_refund_or_unknown_payment_intent_is_ignored(client, admin_headers, paid_client_setup, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    iid = paid_client_setup["invoice_id"]
+    _paid_via_stripe(client, paid_client_setup, "pi_noop")
+    assert _post_event(client, _charge_refunded("pi_noop", refunded=0)).status_code == 200
+    assert _post_event(client, _charge_refunded("pi_never_seen")).status_code == 200
+    assert _post_event(client, _charge_refunded(None)).status_code == 200
+    assert _attention(iid) == []
+
+
+def test_a_dispute_notifies_staff_with_the_reason(client, admin_headers, paid_client_setup, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    iid = paid_client_setup["invoice_id"]
+    _paid_via_stripe(client, paid_client_setup, "pi_dispute")
+    event = {"type": "charge.dispute.created", "data": {"object": {
+        "id": "dp_1", "payment_intent": "pi_dispute", "amount": 10000, "reason": "product_not_received"}}}
+    assert _post_event(client, event).status_code == 200
+    assert _post_event(client, event).status_code == 200
+    msgs = _attention(iid)
+    assert len(msgs) == 1 and "product not received" in msgs[0] and "$100.00" in msgs[0] and "dp_1" in msgs[0]
+
+
+def _set_session_id(invoice_id, value):
+    from app import database
+    from app.models.models import Invoice
+    db = database.SessionLocal()
+    try:
+        db.query(Invoice).filter(Invoice.id == invoice_id).update({"stripe_checkout_session_id": value})
+        db.commit()
+    finally:
+        db.close()
+
+
+def _session_id(invoice_id):
+    from app import database
+    from app.models.models import Invoice
+    db = database.SessionLocal()
+    try:
+        return db.query(Invoice).filter(Invoice.id == invoice_id).first().stripe_checkout_session_id
+    finally:
+        db.close()
+
+
+def _expired(invoice_id, session_id):
+    return {"type": "checkout.session.expired", "data": {"object": {
+        "id": session_id, "metadata": {"invoice_id": invoice_id} if invoice_id else {}}}}
+
+
+def test_an_expired_checkout_session_is_forgotten(client, paid_client_setup, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    iid = paid_client_setup["invoice_id"]
+    _set_session_id(iid, "cs_dead")
+    assert _post_event(client, _expired(iid, "cs_dead")).status_code == 200
+    assert _session_id(iid) is None
+
+
+def test_an_expired_old_session_does_not_wipe_a_newer_one(client, paid_client_setup, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    iid = paid_client_setup["invoice_id"]
+    _set_session_id(iid, "cs_new")
+    assert _post_event(client, _expired(iid, "cs_old")).status_code == 200
+    assert _session_id(iid) == "cs_new"
+
+
+def test_an_expired_session_without_an_invoice_is_ignored(client, monkeypatch):
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    assert _post_event(client, _expired(None, "cs_x")).status_code == 200
+    assert _post_event(client, _expired("NOPE-1", "cs_x")).status_code == 200

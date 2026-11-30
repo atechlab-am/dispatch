@@ -11,6 +11,10 @@ What gets credited to an invoice:
     awaiting a delayed payment method; those are credited by `checkout.session.async_payment_succeeded`),
   * only in the configured currency (STRIPE_CURRENCY),
   * each Stripe payment intent at most once — replays and concurrent deliveries are both safe.
+
+Money going back out (`charge.refunded`, `charge.dispute.created`) is NOT written to the ledger: refunds and
+credit notes are not modelled yet, so these events only notify staff (once per distinct event) that an invoice
+needs a human decision. `checkout.session.expired` clears the dead session id stored on the invoice.
 """
 import logging
 from datetime import datetime, timezone
@@ -23,7 +27,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import config
 from ..database import SessionLocal
-from ..models.models import Invoice, InvoicePayment, InvoiceStatus
+from ..models.models import Invoice, InvoicePayment, InvoiceStatus, Notification, User, UserRole
 from ..notifications import create_notification
 from .invoices import _apply_payment_and_maybe_mark_paid, _balance, _money
 
@@ -33,6 +37,7 @@ router = APIRouter(prefix="/payments", tags=["payments"])
 
 # Events that carry a Checkout session whose money has actually arrived.
 _PAYMENT_EVENTS = {"checkout.session.completed", "checkout.session.async_payment_succeeded"}
+_REVERSAL_KIND = "invoice_payment_attention"
 
 
 @router.post("/webhook")
@@ -50,6 +55,12 @@ async def stripe_webhook(request: Request):
     if event["type"] in _PAYMENT_EVENTS:
         # Database work is blocking — keep it off the event loop.
         await run_in_threadpool(_handle_checkout_paid, event["data"]["object"])
+    elif event["type"] == "checkout.session.expired":
+        await run_in_threadpool(_handle_checkout_expired, event["data"]["object"])
+    elif event["type"] == "charge.refunded":
+        await run_in_threadpool(_handle_charge_refunded, event["data"]["object"])
+    elif event["type"] == "charge.dispute.created":
+        await run_in_threadpool(_handle_dispute_created, event["data"]["object"])
 
     return {"received": True}
 
@@ -116,3 +127,72 @@ def _handle_checkout_paid(session: dict) -> None:
         logger.info("Stripe payment %s was already recorded by a concurrent delivery", payment_intent)
     finally:
         db.close()
+
+
+def _handle_checkout_expired(session: dict) -> None:
+    """An unpaid Checkout session timed out: forget it so the invoice no longer points at a dead session."""
+    session_id = session.get("id")
+    invoice_id = (session.get("metadata") or {}).get("invoice_id")
+    if not session_id or not invoice_id:
+        return
+    db = SessionLocal()
+    try:
+        inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+        # Only clear it if it is still the session that expired — a newer session must not be wiped.
+        if inv and inv.stripe_checkout_session_id == session_id:
+            inv.stripe_checkout_session_id = None
+            db.commit()
+    finally:
+        db.close()
+
+
+def _cents(value) -> Decimal:
+    return _money(Decimal(value or 0) / 100)
+
+
+def _notify_reversal(payment_intent: str | None, message: str) -> None:
+    """Tell staff about money that went back out. Idempotent: an identical message already sent to a user is
+    not sent again, so Stripe's retries do not spam (a further partial refund changes the amount, so it does)."""
+    if not payment_intent:
+        logger.warning("Stripe reversal without a payment intent: %s", message)
+        return
+    db = SessionLocal()
+    try:
+        payment = db.query(InvoicePayment).filter(InvoicePayment.stripe_payment_intent_id == payment_intent).first()
+        inv = db.query(Invoice).filter(Invoice.id == payment.invoice_id).first() if payment else None
+        if not inv:
+            logger.warning("Stripe reversal for unknown payment intent %s: %s", payment_intent, message)
+            return
+        text = message.format(invoice=inv.id)[:500]
+        recipients = [inv.created_by] if inv.created_by else [
+            u.id for u in db.query(User.id).filter(User.role == UserRole.admin, User.active == True).all()  # noqa: E712
+        ]
+        for uid in recipients:
+            if not db.query(Notification.id).filter(Notification.user_id == uid, Notification.kind == _REVERSAL_KIND,
+                                                    Notification.message == text).first():
+                create_notification(db, user_id=uid, ticket_id=None, kind=_REVERSAL_KIND, message=text)
+        db.commit()
+    finally:
+        db.close()
+
+
+def _handle_charge_refunded(charge: dict) -> None:
+    refunded = _cents(charge.get("amount_refunded"))
+    total = _cents(charge.get("amount"))
+    if refunded <= 0:
+        return
+    _notify_reversal(
+        charge.get("payment_intent"),
+        f"Stripe refunded ${refunded} of ${total} on invoice {{invoice}} (charge {charge.get('id')}). "
+        "The invoice still shows the payment — review it and adjust.",
+    )
+
+
+def _handle_dispute_created(dispute: dict) -> None:
+    amount = _cents(dispute.get("amount"))
+    reason = (dispute.get("reason") or "unknown").replace("_", " ")
+    _notify_reversal(
+        dispute.get("payment_intent"),
+        f"Stripe dispute ({reason}) opened for ${amount} on invoice {{invoice}} (dispute {dispute.get('id')}). "
+        "Respond in the Stripe dashboard before the deadline.",
+    )

@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.70.0] — 2026-11-30
+
+### Added — more Stripe webhook events
+- `charge.refunded` and `charge.dispute.created` notify staff (the invoice creator, or all active admins when
+  there is none) that an invoice needs a decision. They deliberately do not touch the ledger or the invoice
+  status, because refunds and credit notes are not modelled yet. Stripe retries are de-duplicated; a further
+  partial refund (a new cumulative amount) notifies again.
+- `checkout.session.expired` clears `stripe_checkout_session_id` on the invoice, but only when it still points
+  at the expired session, so a newer session is never wiped.
+- Add these three events to the webhook endpoint in the Stripe dashboard. Tests use mocked events only; verify
+  against Stripe test mode when Stripe is first integrated.
+
 ## [1.69.2] — 2026-11-30
 
 ### Security

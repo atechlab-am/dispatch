@@ -78,7 +78,7 @@
 
 ### Client Portal
 - Per-client portal at `/p/<slug>` — clients log in to view their tickets and invoices
-- **Online payments** — Pay Now button creates a Stripe Checkout session for the invoice balance; a webhook auto-records the payment and marks the invoice Paid on success (optional — requires `STRIPE_*` env vars; safely disabled if unset)
+- **Online payments** — Pay Now button creates a Stripe Checkout session for the invoice balance; a webhook auto-records the payment and marks the invoice Paid on success (optional — requires `STRIPE_*` env vars; safely disabled if unset). Subscribe the Stripe webhook to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `charge.refunded` and `charge.dispute.created`. Refunds and disputes do not change the invoice or its payments — staff get an in-app notification to review and adjust it
 - Business clients: all contacts in the company share one portal (same slug); each contact sees all company tickets but new tickets are attributed to the submitter
 - Portal users are managed per-client from the Portal admin page (admin only), reachable directly from a client's row on the Clients tab via a "Portal Access" link
 - Staff are notified (in-app notification bell) when a client submits a new ticket via the portal, and when one of their invoices is paid in full
