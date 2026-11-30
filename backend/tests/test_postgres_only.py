@@ -135,6 +135,42 @@ def test_concurrent_id_allocation_is_unique_and_gap_free():
     assert nums == list(range(nums[0], nums[0] + 20))
 
 
+def test_concurrent_setup_complete_creates_exactly_one_admin(scratch_db):
+    """The check-then-insert in /setup/complete is serialised by an advisory lock."""
+    from fastapi import HTTPException
+    from sqlalchemy.orm import sessionmaker
+    from app.models.models import User, UserRole
+    from app.routers.setup import SetupIn, setup_complete
+    assert _alembic(scratch_db, "upgrade", "head").returncode == 0
+    engine = sa.create_engine(scratch_db, pool_size=10)
+    Session = sessionmaker(bind=engine)
+    outcomes = []
+    barrier = threading.Barrier(8)
+    endpoint = getattr(setup_complete, "__wrapped__", setup_complete)   # skip the rate limiter
+
+    def worker(i):
+        db = Session()
+        try:
+            barrier.wait()
+            endpoint(None, SetupIn(name=f"A{i}", email=f"a{i}@test.com", password="goodpassword"), db)
+            outcomes.append(201)
+        except HTTPException as e:
+            outcomes.append(e.status_code)
+        except Exception as e:   # noqa: BLE001
+            outcomes.append(repr(e))
+        finally:
+            db.close()
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    with Session() as db:
+        admins = db.query(User).filter(User.role == UserRole.admin).count()
+    engine.dispose()
+    assert outcomes.count(201) == 1 and outcomes.count(409) == 7, outcomes
+    assert admins == 1
+
+
 def test_only_one_running_timer_per_ticket_is_enforced_by_the_database(scratch_db):
     """Migration 0048's partial unique index (not part of the SQLAlchemy models)."""
     from sqlalchemy.exc import IntegrityError

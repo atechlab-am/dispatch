@@ -1,7 +1,9 @@
+import zlib
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ..branding_validation import HexColor, ImageUrl
@@ -11,6 +13,8 @@ from ..ratelimit import limiter
 from ..security import hash_password
 
 router = APIRouter(prefix="/setup", tags=["setup"])
+
+_SETUP_LOCK_KEY = zlib.crc32(b"dispatch-setup-complete")  # fits Postgres's bigint advisory-lock key
 
 
 class SetupBrandingIn(BaseModel):
@@ -41,6 +45,10 @@ def setup_status(request: Request, db: Session = Depends(get_db)):
 @router.post("/complete", status_code=status.HTTP_201_CREATED)
 @limiter.limit("10/minute")
 def setup_complete(request: Request, body: SetupIn, db: Session = Depends(get_db)):
+    # Serialise concurrent setup calls: the transaction-level advisory lock is held until commit/rollback,
+    # so a second request waits here and then sees the first admin in the check below.
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _SETUP_LOCK_KEY})
     if _admin_exists(db):
         raise HTTPException(status_code=409, detail="Setup already complete")
 

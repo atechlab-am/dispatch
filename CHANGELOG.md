@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.69.1] — 2026-11-30
+
+### Fixed
+- `/setup/complete` could create two admins when called concurrently (check-then-insert with no lock). On
+  PostgreSQL it now takes a transaction-level advisory lock before the admin check, so the second request
+  waits and then answers 409. New PostgreSQL-only test fires 8 simultaneous requests and expects exactly one 201.
+
 ## [1.69.0] — 2026-11-28
 
 ### Added — PostgreSQL test coverage and migration safety (#25, #26)
