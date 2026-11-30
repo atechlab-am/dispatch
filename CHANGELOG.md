@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.69.2] — 2026-11-30
+
+### Security
+- Staff sign-in no longer leaks which accounts exist. A locked account used to answer 429 "Too many failed
+  sign-in attempts" while an unknown email answered 401, so an attacker could tell valid emails apart. A locked
+  account now answers 401 "Incorrect email or password" like any other failure (the password is not accepted
+  while locked), and unknown or locked accounts run a dummy bcrypt check so response time stays close to a real
+  wrong-password attempt. The per-IP rate limit (429) is unchanged.
+
 ## [1.69.1] — 2026-11-30
 
 ### Fixed

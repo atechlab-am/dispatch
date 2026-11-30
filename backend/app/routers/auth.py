@@ -9,7 +9,7 @@ from ..database import get_db
 from ..models.models import User, RefreshToken
 from ..schemas import LoginIn, TokenOut, LoginResultOut, Verify2FAIn, RefreshIn, UserOut
 from ..security import (
-    verify_password, create_access_token, create_refresh_token,
+    verify_password, hash_password, create_access_token, create_refresh_token,
     hash_token, get_current_user,
     create_2fa_pending_token, verify_2fa_pending_token,
 )
@@ -91,6 +91,7 @@ def _check_second_factor(db: Session, user: User, code: str) -> bool:
 
 MAX_LOGIN_ATTEMPTS = 10
 LOGIN_LOCKOUT_MINUTES = 15
+_DUMMY_HASH = hash_password("dummy-password-for-timing")
 
 
 @router.post("/login", response_model=LoginResultOut)
@@ -98,27 +99,31 @@ LOGIN_LOCKOUT_MINUTES = 15
 def login(request: Request, body: LoginIn, db: Session = Depends(get_db)):
     """Per-IP rate limiting alone does not stop a slow guess spread over many addresses, so an
     account also locks for LOGIN_LOCKOUT_MINUTES after MAX_LOGIN_ATTEMPTS wrong passwords in a row.
-    While locked the password is not checked at all, so guesses during the lock gain nothing."""
+    While locked the password is not accepted, so guesses during the lock gain nothing.
+
+    A locked account answers exactly like an unknown email or a wrong password (401, same message, a
+    bcrypt check still runs) so the response never reveals whether an account exists or is locked."""
     now = datetime.now(timezone.utc)
     user = db.query(User).filter(User.email == body.email, User.active == True).first()
+    locked = False
     if user and user.login_locked_until is not None:
         until = user.login_locked_until
         if until.tzinfo is None:
             until = until.replace(tzinfo=timezone.utc)
-        if until > now:
-            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                                detail="Too many failed sign-in attempts. Try again in a few minutes.")
-    if not user or not verify_password(body.password, user.password_hash):
-        if user:
-            accounts = db.query(User).filter(User.id == user.id)
-            accounts.update({User.login_failed_attempts: User.login_failed_attempts + 1}, synchronize_session=False)
-            db.flush()
-            db.refresh(user)
-            if user.login_failed_attempts >= MAX_LOGIN_ATTEMPTS:
-                accounts.update({User.login_failed_attempts: 0,
-                                 User.login_locked_until: now + timedelta(minutes=LOGIN_LOCKOUT_MINUTES)},
-                                synchronize_session=False)
-            db.commit()
+        locked = until > now
+    if locked or not user:
+        verify_password(body.password, _DUMMY_HASH)   # keep timing close to a real wrong-password check
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
+    if not verify_password(body.password, user.password_hash):
+        accounts = db.query(User).filter(User.id == user.id)
+        accounts.update({User.login_failed_attempts: User.login_failed_attempts + 1}, synchronize_session=False)
+        db.flush()
+        db.refresh(user)
+        if user.login_failed_attempts >= MAX_LOGIN_ATTEMPTS:
+            accounts.update({User.login_failed_attempts: 0,
+                             User.login_locked_until: now + timedelta(minutes=LOGIN_LOCKOUT_MINUTES)},
+                            synchronize_session=False)
+        db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
     if user.login_failed_attempts or user.login_locked_until:
         user.login_failed_attempts = 0

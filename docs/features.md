@@ -163,7 +163,7 @@
 - Staff and portal tokens are isolated — portal tokens are rejected by all staff endpoints
 - Rate limiting on all login endpoints (10/min)
 - Idle session timeout: 30 minutes on both staff app and client portal
-- Changing a password or deactivating an account signs that account out immediately (access tokens are cut off, not just refresh tokens); 10 wrong passwords in a row lock a staff account for 15 minutes
+- Changing a password or deactivating an account signs that account out immediately (access tokens are cut off, not just refresh tokens); 10 wrong passwords in a row lock a staff account for 15 minutes (a locked account answers exactly like a wrong password or unknown email, so sign-in never reveals whether an account exists)
 - Both nginx front-ends send a Content-Security-Policy (own-origin scripts only), HSTS when served over HTTPS, and rate-limit the API; containers run with read-only root filesystems and resource limits
 - Slug format validated server-side; CORS locked to required methods and headers
 - Ticket CSV export restricted to admin role

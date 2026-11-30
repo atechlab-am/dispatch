@@ -87,8 +87,32 @@ def test_account_locks_after_repeated_failures_even_with_correct_password(client
     for _ in range(3):
         assert _login(client, email, "wrong").status_code == 401
     locked = _login(client, email)            # correct password, but locked
-    assert locked.status_code == 429
-    assert "Too many" in locked.json()["detail"]
+    assert locked.status_code == 401
+    assert locked.json()["detail"] == "Incorrect email or password"
+
+
+def test_locked_account_is_indistinguishable_from_unknown_email_and_wrong_password(client, admin_headers, monkeypatch):
+    """No account enumeration: locked, unknown and wrong-password all answer with the same status and body."""
+    from app.routers import auth
+    monkeypatch.setattr(auth, "MAX_LOGIN_ATTEMPTS", 3)
+    uid, email = _user(client, admin_headers)
+    for _ in range(3):
+        _login(client, email, "wrong")
+    locked = _login(client, email)
+    unknown = _login(client, "nobody-here@t.com", "x")
+    _uid2, other = _user(client, admin_headers)
+    wrong = _login(client, other, "wrong")
+    assert (locked.status_code, locked.json()) == (unknown.status_code, unknown.json()) == (wrong.status_code, wrong.json())
+
+
+def test_locked_account_does_not_accept_the_correct_password_and_never_leaks_tokens(client, admin_headers, monkeypatch):
+    from app.routers import auth
+    monkeypatch.setattr(auth, "MAX_LOGIN_ATTEMPTS", 2)
+    uid, email = _user(client, admin_headers)
+    for _ in range(2):
+        _login(client, email, "wrong")
+    r = _login(client, email)
+    assert r.status_code == 401 and "access_token" not in r.json()
 
 
 def test_lock_expires(client, admin_headers, monkeypatch):
@@ -100,7 +124,7 @@ def test_lock_expires(client, admin_headers, monkeypatch):
     uid, email = _user(client, admin_headers)
     for _ in range(2):
         _login(client, email, "wrong")
-    assert _login(client, email).status_code == 429
+    assert _login(client, email).status_code == 401
     db = database.SessionLocal()
     try:
         db.query(User).filter(User.id == uid).update({"login_locked_until": datetime.now(timezone.utc) - timedelta(seconds=1)})
