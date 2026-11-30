@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.74.0] — 2026-11-30
+
+### Added — more filters on Leads
+- The Leads list has a search box (business, contact, email, phone, address, notes) and filters for status,
+  priority, source, outreach channel, category, area and follow-up (overdue, due today, next 7 days, on the
+  schedule, none). Filters combine, apply within the Active/Lost/All tabs, show "Showing X of Y", and a
+  selection that a filter hides is dropped. Category and area choices come from the leads themselves.
+  Filtering is in the browser, like the tabs; the CSV export still exports every lead.
+
 ## [1.73.0] — 2026-11-30
 
 ### Added — admins are notified of account lockouts

@@ -158,3 +158,105 @@ test("Export CSV is shown to admins and hidden from technicians (backend export 
   expect(screen.queryByText("↓ Export CSV")).not.toBeInTheDocument();
   expect(screen.getByText("Import CSV")).toBeInTheDocument();
 });
+
+// ─── Filters ──────────────────────────────────────────────────────────────────
+
+const iso = (offsetDays) => {
+  const d = new Date(new Date().toDateString());
+  d.setDate(d.getDate() + offsetDays);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
+
+const FILTER_LEADS = [
+  { ...LEAD_ONE, id: 10, business_name: "Alpha Plumbing", industry: "Plumbing", area: "Downtown", priority: "high", source: "referral", outreach_channel: "email", stage: "new", follow_up_date: iso(-2), contact_name: "Ann Lee" },
+  { ...LEAD_ONE, id: 11, business_name: "Beta Electric", industry: "Electrical", area: "Uptown", priority: "low", source: "website", outreach_channel: "phone", stage: "contacted", follow_up_date: iso(0), follow_up_scheduled: true, contact_email: "bob@beta.com", contact_name: "Bob" },
+  { ...LEAD_ONE, id: 12, business_name: "Gamma Roofing", industry: "Roofing", area: "Downtown", priority: "medium", source: "event", outreach_channel: null, stage: "qualified", follow_up_date: iso(5), notes: "wants a quote", contact_name: "Cy" },
+  { ...LEAD_ONE, id: 13, business_name: "Delta HVAC", industry: "Plumbing", area: "Uptown", priority: "high", source: "referral", outreach_channel: "email", stage: "proposal", follow_up_date: null, contact_name: "Di" },
+  { ...LEAD_LOST, id: 14, business_name: "Epsilon Lost", industry: "Plumbing", area: "Downtown" },
+];
+
+async function renderFilterable() {
+  listLeads.mockResolvedValue(FILTER_LEADS);
+  render(<LeadsPage showToast={() => {}} />);
+  await screen.findByText("Alpha Plumbing");
+}
+
+const pick = (label, value) => fireEvent.change(screen.getByLabelText(`Filter by ${label}`), { target: { value } });
+const shown = () => FILTER_LEADS.filter(l => screen.queryByText(l.business_name)).map(l => l.business_name);
+
+test("search matches business, contact, email and notes, case-insensitively", async () => {
+  await renderFilterable();
+  const search = screen.getByLabelText("Search leads");
+
+  fireEvent.change(search, { target: { value: "ELECTRIC" } });
+  expect(shown()).toEqual(["Beta Electric"]);
+  fireEvent.change(search, { target: { value: "bob@beta" } });
+  expect(shown()).toEqual(["Beta Electric"]);
+  fireEvent.change(search, { target: { value: "a quote" } });
+  expect(shown()).toEqual(["Gamma Roofing"]);
+});
+
+test("priority, source, outreach and status filters narrow the list and combine", async () => {
+  await renderFilterable();
+  pick("Priority", "high");
+  expect(shown()).toEqual(["Alpha Plumbing", "Delta HVAC"]);
+  pick("Source", "referral");
+  pick("Outreach", "email");
+  expect(shown()).toEqual(["Alpha Plumbing", "Delta HVAC"]);
+  pick("Status", "proposal");
+  expect(shown()).toEqual(["Delta HVAC"]);
+});
+
+test("category and area choices come from the leads in the current tab", async () => {
+  await renderFilterable();
+  const cats = [...screen.getByLabelText("Filter by Category").querySelectorAll("option")].map(o => o.textContent);
+  expect(cats).toEqual(["Category: all", "Electrical", "Plumbing", "Roofing"]);
+  pick("Category", "Plumbing");
+  expect(shown()).toEqual(["Alpha Plumbing", "Delta HVAC"]);
+  pick("Area", "Uptown");
+  expect(shown()).toEqual(["Delta HVAC"]);
+});
+
+test("follow-up filter: overdue, today, next 7 days, scheduled and none", async () => {
+  await renderFilterable();
+  pick("Follow-up", "overdue");
+  expect(shown()).toEqual(["Alpha Plumbing"]);
+  pick("Follow-up", "today");
+  expect(shown()).toEqual(["Beta Electric"]);
+  pick("Follow-up", "week");
+  expect(shown()).toEqual(["Beta Electric", "Gamma Roofing"]);
+  pick("Follow-up", "scheduled");
+  expect(shown()).toEqual(["Beta Electric"]);
+  pick("Follow-up", "none");
+  expect(shown()).toEqual(["Delta HVAC"]);
+});
+
+test("Clear filters restores the list; an empty result says no leads match", async () => {
+  await renderFilterable();
+  expect(screen.queryByText(/Clear filters/)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Search leads"), { target: { value: "zzz-nothing" } });
+  expect(await screen.findByText("No leads match these filters.")).toBeInTheDocument();
+  expect(screen.getByText(/Showing 0 of 4/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByText("Clear filters"));
+  expect(shown()).toEqual(["Alpha Plumbing", "Beta Electric", "Gamma Roofing", "Delta HVAC"]);
+  expect(screen.getByLabelText("Search leads")).toHaveValue("");
+});
+
+test("the status filter only offers the stages of the current tab", async () => {
+  await renderFilterable();
+  const opts = () => [...screen.getByLabelText("Filter by Status").querySelectorAll("option")].map(o => o.textContent);
+  expect(opts()).not.toContain("Lost");
+  fireEvent.click(screen.getByText(/Lost \(1\)/));
+  expect(opts()).toEqual(["Status: all", "Lost"]);
+});
+
+test("a selection that a filter hides is dropped", async () => {
+  await renderFilterable();
+  const boxes = () => screen.getAllByRole("checkbox");
+  fireEvent.click(boxes()[1]);                       // first row (Alpha)
+  expect(screen.getByText("1 selected")).toBeInTheDocument();
+  pick("Priority", "low");                           // Alpha is hidden
+  await waitFor(() => expect(screen.queryByText("1 selected")).not.toBeInTheDocument());
+});

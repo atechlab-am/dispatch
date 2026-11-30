@@ -66,6 +66,45 @@ const COLUMNS = [
 
 const MIN_COLUMN_WIDTH = 60;
 
+const SOURCE_LABEL = { referral: "Referral", website: "Website", outbound: "Outbound", event: "Event", other: "Other" };
+const CHANNEL_LABEL = { email: "Email", phone: "Phone", in_person: "In person", other: "Other" };
+const FOLLOW_UP_OPTIONS = [
+  { value: "overdue", label: "Overdue" },
+  { value: "today", label: "Due today" },
+  { value: "week", label: "Due in the next 7 days" },
+  { value: "scheduled", label: "On the schedule" },
+  { value: "none", label: "No follow-up set" },
+];
+const NO_FILTERS = { search: "", stage: "", priority: "", source: "", channel: "", industry: "", area: "", followUp: "" };
+const SEARCH_FIELDS = ["business_name", "title", "industry", "area", "address", "phone", "website", "contact_name", "contact_email", "contact_phone", "notes"];
+
+const dayStart = (d) => new Date(d + "T00:00:00");
+const todayStart = () => new Date(new Date().toDateString());
+
+export function matchesFilters(lead, f) {
+  if (f.search) {
+    const q = f.search.trim().toLowerCase();
+    if (q && !SEARCH_FIELDS.some(k => (lead[k] || "").toString().toLowerCase().includes(q))) return false;
+  }
+  if (f.stage && lead.stage !== f.stage) return false;
+  if (f.priority && lead.priority !== f.priority) return false;
+  if (f.source && lead.source !== f.source) return false;
+  if (f.channel && lead.outreach_channel !== f.channel) return false;
+  if (f.industry && (lead.industry || "") !== f.industry) return false;
+  if (f.area && (lead.area || "") !== f.area) return false;
+  if (f.followUp) {
+    const d = lead.follow_up_date ? dayStart(lead.follow_up_date) : null;
+    const today = todayStart();
+    const weekOut = new Date(today); weekOut.setDate(weekOut.getDate() + 7);
+    if (f.followUp === "none" && d) return false;
+    if (f.followUp === "overdue" && !(d && d < today)) return false;
+    if (f.followUp === "today" && !(d && d.getTime() === today.getTime())) return false;
+    if (f.followUp === "week" && !(d && d >= today && d <= weekOut)) return false;
+    if (f.followUp === "scheduled" && !lead.follow_up_scheduled) return false;
+  }
+  return true;
+}
+
 function fmtDate(d) {
   if (!d) return "—";
   return new Date(d + "T00:00:00").toLocaleDateString();
@@ -86,6 +125,7 @@ export default function LeadsPage({ showToast, isAdmin = false }) {
   const [modalLead, setModalLead] = useState(undefined); // undefined = closed, null = new, obj = edit
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
+  const [filters, setFilters] = useState(NO_FILTERS);
   const [colWidths, setColWidths] = useState(() => Object.fromEntries(COLUMNS.map(c => [c.key, c.width])));
   const resizing = useRef(null); // { key, startX, startWidth }
 
@@ -125,11 +165,22 @@ export default function LeadsPage({ showToast, isAdmin = false }) {
 
   useEffect(() => { load(); }, [load]);
 
-  const tabbed = useMemo(() => {
+  const inTab = useMemo(() => {
     if (tab === "lost") return leads.filter(l => l.stage === "lost");
     if (tab === "all") return leads;
     return leads.filter(l => l.stage !== "lost");
   }, [leads, tab]);
+
+  const tabbed = useMemo(() => inTab.filter(l => matchesFilters(l, filters)), [inTab, filters]);
+
+  const filtersActive = Object.values(filters).some(Boolean);
+  const setFilter = (key, value) => setFilters(f => ({ ...f, [key]: value }));
+
+  // Category and Area choices come from the leads themselves, so they always match what is in the list.
+  const distinct = (key) => [...new Set(inTab.map(l => (l[key] || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const industries = useMemo(() => distinct("industry"), [inTab]);
+  const areas = useMemo(() => distinct("area"), [inTab]);
+  const stagesInTab = tab === "lost" ? ["lost"] : tab === "all" ? Object.keys(STAGE_LABEL) : Object.keys(STAGE_LABEL).filter(k => k !== "lost");
 
   const sorted = useMemo(() => {
     if (!sortKey) return tabbed;
@@ -313,6 +364,31 @@ export default function LeadsPage({ showToast, isAdmin = false }) {
         ))}
       </div>
 
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 14 }}>
+        <input
+          type="search" aria-label="Search leads" placeholder="Search name, contact, email, phone, notes…"
+          value={filters.search} onChange={e => setFilter("search", e.target.value)}
+          style={{ ...inp, minWidth: 260, flex: "1 1 260px" }}
+        />
+        {[
+          { key: "stage", label: "Status", options: stagesInTab.map(v => [v, STAGE_LABEL[v]]) },
+          { key: "priority", label: "Priority", options: Object.entries(PRIORITY_LABEL) },
+          { key: "source", label: "Source", options: Object.entries(SOURCE_LABEL) },
+          { key: "channel", label: "Outreach", options: Object.entries(CHANNEL_LABEL) },
+          { key: "industry", label: "Category", options: industries.map(v => [v, v]) },
+          { key: "area", label: "Area", options: areas.map(v => [v, v]) },
+          { key: "followUp", label: "Follow-up", options: FOLLOW_UP_OPTIONS.map(o => [o.value, o.label]) },
+        ].map(f => (
+          <select key={f.key} aria-label={`Filter by ${f.label}`} value={filters[f.key]} onChange={e => setFilter(f.key, e.target.value)}
+            style={{ ...inp, padding: "7px 10px", color: filters[f.key] ? brand.text : brand.muted }}>
+            <option value="">{f.label}: all</option>
+            {f.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        ))}
+        {filtersActive && <Btn small variant="ghost" onClick={() => setFilters(NO_FILTERS)}>Clear filters</Btn>}
+        {filtersActive && <span style={{ fontSize: 12, color: brand.muted }}>Showing {tabbed.length} of {inTab.length}</span>}
+      </div>
+
       {selected.size > 0 && (
         <div style={{ display: "flex", alignItems: "center", gap: 10, background: "#e8f0fd", border: `1px solid ${brand.blue}`, borderRadius: "var(--dispatch-radius-md)", padding: "8px 14px", marginBottom: 12 }}>
           <span style={{ fontSize: 13, fontWeight: 700, color: brand.blue }}>{selected.size} selected</span>
@@ -331,7 +407,7 @@ export default function LeadsPage({ showToast, isAdmin = false }) {
         <div style={{ color: brand.muted, padding: "60px 0", textAlign: "center" }}>Loading…</div>
       ) : sorted.length === 0 ? (
         <div style={{ color: brand.muted, padding: 40, textAlign: "center", background: brand.surface, border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-lg)" }}>
-          No leads in this view yet.
+          {filtersActive ? "No leads match these filters." : "No leads in this view yet."}
         </div>
       ) : (
         <div style={{ border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-lg)", overflowX: "auto", overflowY: "hidden", background: brand.surface }}>

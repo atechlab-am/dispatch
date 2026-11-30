@@ -37,6 +37,7 @@
 ### Leads (sales pipeline)
 - Track sales prospects through a pipeline (New → Contacted → Qualified → Proposal → Won/Lost) before they become a Client — priority, source, outreach channel, contact/business info, notes, and a value estimate
 - **Duplicate detection** — a debounced check while creating a lead warns if the business name, website, or phone matches an existing lead (including Lost ones), so you don't re-add a prospect that's already being tracked
+- **Filters** — search (name, contact, email, phone, address, notes) plus filters for status, priority, source, outreach channel, category, area and follow-up (overdue, today, next 7 days, on the schedule, none); they combine, work within the Active/Lost/All tabs, and "Clear filters" resets them. The CSV export still exports every lead
 - **Bulk actions** — select multiple leads to bulk-update priority/outreach channel/dates, or bulk-delete; bulk-moving to Lost isn't allowed since a lost reason has to be entered per lead
 - **CSV import/export** — bulk-import from a spreadsheet with forgiving header names and common shorthand values, tolerant of Excel/Windows encodings; a downloadable sample CSV round-trips cleanly; export produces a full snapshot
 - **Activity timeline** — a log of calls/emails/notes/meetings per lead, plus system-generated stage-change entries
