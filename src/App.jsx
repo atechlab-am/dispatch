@@ -2505,6 +2505,11 @@ const RecurringPage = ({ showToast, clients = [] }) => {
               {r.title} · Next run: <strong style={{ color: brand.text }}>{nextRunLabel(r.next_run)}</strong>
               {r.last_ticket_id && <> · Last: <span style={{ color: brand.blue }}>{r.last_ticket_id}</span></>}
             </div>
+            {r.last_error && (
+              <div style={{ fontSize: 12, color: brand.danger, marginTop: 4 }}>
+                {!r.active ? `Paused after ${r.consecutive_failures} failed runs` : `Last run failed (${r.consecutive_failures}×)`}: {r.last_error}
+              </div>
+            )}
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             <Btn onClick={() => setEditing({ ...r })} variant="ghost" small>Edit</Btn>

@@ -64,6 +64,8 @@ def update_recurring(
     for field, val in body.model_dump().items():
         setattr(r, field, val)
     r.next_run = next_run_after(body.interval, datetime.now(timezone.utc))
+    r.consecutive_failures = 0   # an edit is a fix attempt: start counting afresh
+    r.last_error = None
     db.commit()
     db.refresh(r)
     return r

@@ -56,6 +56,41 @@ async def recurring_ticket_loop():
             logger.exception("Error in recurring ticket loop")
 
 
+MAX_RECURRING_FAILURES = 5   # consecutive failed runs before a schedule is paused
+
+
+def _record_recurring_failure(db, model, rid, label, name, exc) -> None:
+    """Count a failed run; after MAX_RECURRING_FAILURES in a row pause the schedule and tell the admins,
+    so a poison row stops being retried (and logged) every 5 minutes forever. Never raises."""
+    from .models.models import User, UserRole
+    from .notifications import create_notification
+    try:
+        rows = db.query(model).filter(model.id == rid)
+        rows.update({model.consecutive_failures: model.consecutive_failures + 1,
+                     model.last_error: f"{type(exc).__name__}: {exc}"[:500]}, synchronize_session=False)
+        db.flush()
+        row = rows.first()
+        db.refresh(row)
+        if row.active and row.consecutive_failures >= MAX_RECURRING_FAILURES:
+            row.active = False
+            for (uid,) in db.query(User.id).filter(User.role == UserRole.admin, User.active == True).all():  # noqa: E712
+                create_notification(db, user_id=uid, ticket_id=None, kind="recurring_paused",
+                                    message=f"Recurring {label} \"{name}\" was paused after {row.consecutive_failures} "
+                                            f"failed runs: {row.last_error}"[:500])
+            logger.error("Recurring %s %s (%s) paused after %s consecutive failures", label, rid, name, row.consecutive_failures)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Could not record the failure of recurring %s %s", label, rid)
+
+
+def _record_recurring_success(db, r) -> None:
+    if r.consecutive_failures or r.last_error:
+        r.consecutive_failures = 0
+        r.last_error = None
+        db.commit()
+
+
 def _fire_due_recurring():
     from .database import SessionLocal
     from .models.models import RecurringTicket
@@ -71,10 +106,12 @@ def _fire_due_recurring():
             rid, rname = r.id, r.name
             try:
                 _fire_recurring_ticket(db, r, now)
-            except Exception:
+                _record_recurring_success(db, r)
+            except Exception as exc:
                 # One bad row (deleted client, bad data…) must not stop the others from firing.
                 db.rollback()
                 logger.exception("Recurring ticket %s (%s) failed; skipping it this run", rid, rname)
+                _record_recurring_failure(db, RecurringTicket, rid, "ticket", rname, exc)
 
 
 def _fire_recurring_ticket(db, r, now):
@@ -144,9 +181,11 @@ def _fire_due_recurring_invoices():
             rid, rname = r.id, r.name
             try:
                 _fire_recurring_invoice(db, r, now)
-            except Exception:
+                _record_recurring_success(db, r)
+            except Exception as exc:
                 db.rollback()
                 logger.exception("Recurring invoice %s (%s) failed; skipping it this run", rid, rname)
+                _record_recurring_failure(db, RecurringInvoice, rid, "invoice", rname, exc)
 
 
 def _fire_recurring_invoice(db, r, now):

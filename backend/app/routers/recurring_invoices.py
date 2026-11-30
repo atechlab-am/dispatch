@@ -106,6 +106,8 @@ def update_recurring_invoice(
     r.notes = body.notes
     r.auto_send = body.auto_send
     r.next_run = next_run_after(body.interval, datetime.now(timezone.utc))
+    r.consecutive_failures = 0   # an edit is a fix attempt: start counting afresh
+    r.last_error = None
 
     db.query(RecurringInvoiceLine).filter(RecurringInvoiceLine.recurring_invoice_id == recurring_invoice_id).delete()
     db.flush()

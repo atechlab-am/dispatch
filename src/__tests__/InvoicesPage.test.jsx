@@ -212,3 +212,19 @@ test("a non-string validation detail falls back to the generic message", async (
   fireEvent.click(screen.getByRole("button", { name: /Save|Update/i }));
   await waitFor(() => expect(showToast).toHaveBeenCalledWith("Failed to save invoice.", "err"));
 });
+
+test("Recurring tab shows why a schedule was paused", async () => {
+  listRecurringInvoices.mockResolvedValueOnce([{
+    id: 7, name: "Broken Retainer", active: false, interval: "monthly", client_name: "Acme Corp", auto_send: false,
+    next_run: "2026-12-01T00:00:00", lines: [], consecutive_failures: 5, last_error: "RuntimeError: client record is gone",
+  }]);
+  render(
+    <MemoryRouter initialEntries={["/invoices"]}>
+      <InvoicesPage showToast={noop} />
+    </MemoryRouter>
+  );
+  fireEvent.click(screen.getByText("Recurring"));
+
+  expect(await screen.findByText("Broken Retainer")).toBeInTheDocument();
+  expect(screen.getByText(/Paused after 5 failed runs: RuntimeError: client record is gone/)).toBeInTheDocument();
+});

@@ -1132,7 +1132,8 @@ function RecurringInvoicesTab({ showToast, clients = [] }) {
             <tbody>
               {items.map(r => (
                 <tr key={r.id}>
-                  <td style={{ padding: "12px 14px", borderBottom: `1px solid ${brand.border}`, fontWeight: 600 }}>{r.name}{!r.active && <span style={{ marginLeft: 8, fontSize: 11, color: brand.muted }}>(paused)</span>}</td>
+                  <td style={{ padding: "12px 14px", borderBottom: `1px solid ${brand.border}`, fontWeight: 600 }}>{r.name}{!r.active && <span style={{ marginLeft: 8, fontSize: 11, color: brand.muted }}>(paused)</span>}
+                    {r.last_error && <div style={{ fontSize: 12, fontWeight: 400, color: brand.danger, marginTop: 4 }}>{!r.active ? `Paused after ${r.consecutive_failures} failed runs` : `Last run failed (${r.consecutive_failures}×)`}: {r.last_error}</div>}</td>
                   <td style={{ padding: "12px 14px", borderBottom: `1px solid ${brand.border}` }}>{r.client_name || "—"}</td>
                   <td style={{ padding: "12px 14px", borderBottom: `1px solid ${brand.border}`, textTransform: "capitalize" }}>{r.interval}</td>
                   <td style={{ padding: "12px 14px", borderBottom: `1px solid ${brand.border}` }}>{r.auto_send ? "Yes" : "No"}</td>

@@ -296,6 +296,8 @@ class RecurringOut(RecurringIn):
     id: int
     next_run: datetime
     last_ticket_id: Optional[str] = None
+    consecutive_failures: int = 0
+    last_error: Optional[str] = None
     created_by: int
     created_at: datetime
 
@@ -344,6 +346,8 @@ class RecurringInvoiceOut(BaseModel):
     auto_send: bool
     next_run: datetime
     last_invoice_id: Optional[str] = None
+    consecutive_failures: int = 0
+    last_error: Optional[str] = None
     created_by: int
     created_at: datetime
     lines: list[RecurringInvoiceLineOut] = []

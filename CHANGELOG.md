@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.71.0] — 2026-11-30
+
+### Changed — failing recurring schedules are paused
+- A recurring ticket or invoice schedule that failed was retried (and logged) every 5 minutes forever. Each
+  failure is now counted (`consecutive_failures`) with the error kept in `last_error`; after 5 failures in a
+  row the schedule is paused and every active admin gets an in-app notification. A successful run resets the
+  count, and saving the schedule again (PUT) resets it too, which is how you restart a paused one.
+- The Recurring lists (tickets and invoices) show "Paused after N failed runs: <error>" under the schedule.
+- Migration `0054` adds `consecutive_failures` and `last_error` to `recurring_tickets` and `recurring_invoices`.
+
 ## [1.70.0] — 2026-11-30
 
 ### Added — more Stripe webhook events

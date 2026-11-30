@@ -60,7 +60,7 @@
 - Online card payments (Stripe) are credited only once Stripe reports them paid, in the configured currency (`STRIPE_CURRENCY`); an overpayment or a payment after voiding is recorded and flagged so it can be refunded
 - Line items, tax presets, status tracking (Draft / Sent / Paid / Void) — list defaults to an **Active** view (Draft, Sent), one click away from "All"
 - PDF generation per invoice — logo, company name/website, colors, and footer text are customizable (Settings → Quote/Invoice PDFs, admin only), applied to both the PDF and the emailed version
-- **Recurring/retainer invoicing** — schedule an invoice to auto-generate on a daily/weekly/monthly/quarterly interval, with an optional auto-send toggle (admin only)
+- **Recurring/retainer invoicing** — schedule an invoice to auto-generate on a daily/weekly/monthly/quarterly interval, with an optional auto-send toggle (admin only). A recurring ticket or invoice schedule that fails 5 runs in a row is paused automatically and the admins get a notification; the Recurring list shows the last error, and saving the schedule again (set it Active) restarts it
 
 ### Projects
 - A **Project** is a top-level container wrapping one Quote → Ticket → Invoice chain — distinct from the Quotes list, which also includes quotes created without a project (creating a quote never requires a project)

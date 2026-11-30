@@ -502,6 +502,8 @@ class RecurringTicket(Base):
     assigned_to = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     next_run = Column(DateTime, nullable=False)
     last_ticket_id = Column(String(32), nullable=True)
+    consecutive_failures = Column(Integer, nullable=False, default=0, server_default="0")
+    last_error = Column(String(500), nullable=True)
     created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
@@ -524,6 +526,8 @@ class RecurringInvoice(Base):
     auto_send = Column(Boolean, nullable=False, default=False)
     next_run = Column(DateTime, nullable=False)
     last_invoice_id = Column(String(32), nullable=True)
+    consecutive_failures = Column(Integer, nullable=False, default=0, server_default="0")
+    last_error = Column(String(500), nullable=True)
     created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
