@@ -5,6 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -24,6 +25,7 @@ from ..models.models import User
 
 router = APIRouter(prefix="/portal", tags=["portal"])
 _limiter = limiter  # shared instance (kept under this name; tests reset it)
+_DUMMY_HASH = hash_password("dummy-password-for-timing")
 
 
 # ─── Schemas ─────────────────────────────────────────────────────────────────
@@ -161,14 +163,17 @@ def portal_login(request: Request, body: PortalLoginIn, db: Session = Depends(ge
         client_id_filter = _group_ids(db, slug_client)
 
     q = db.query(ClientPortalUser).filter(
-        ClientPortalUser.email == body.email,
+        func.lower(ClientPortalUser.email) == body.email.strip().lower(),
         ClientPortalUser.active == True,
     )
     if client_id_filter is not None:
         q = q.filter(ClientPortalUser.client_id.in_(client_id_filter))
     pu = q.first()
 
-    if not pu or not verify_password(body.password, pu.password_hash):
+    if not pu:
+        verify_password(body.password, _DUMMY_HASH)   # keep timing close to a real wrong-password check
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
+    if not verify_password(body.password, pu.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
 
     access = create_portal_access_token(pu.id)

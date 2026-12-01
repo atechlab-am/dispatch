@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Security
+- Portal login now runs a dummy bcrypt check for unknown emails (no timing-based account enumeration) and matches the email case-insensitively. Per-account lockout is still open.
+
 ## [1.74.0] — 2026-11-30
 
 ### Added — more filters on Leads

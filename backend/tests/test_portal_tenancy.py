@@ -67,6 +67,19 @@ def test_me_reports_portal_slugs(client, admin_headers, world):
     assert client.get("/api/portal/auth/me", headers=h).json()["portal_slugs"] == [f"acme-{k}"]
 
 
+def test_login_email_is_case_insensitive_and_unknown_email_runs_bcrypt(client, admin_headers, world, monkeypatch):
+    from app.routers import portal
+    k = world["k"]
+    _account(client, admin_headers, world["acme_a"], f"case{k}@acme.com")
+    assert _login(client, f"CASE{k}@Acme.com").status_code == 200
+
+    calls = []
+    real = portal.verify_password
+    monkeypatch.setattr(portal, "verify_password", lambda p, h: calls.append(h) or real(p, h))
+    assert _login(client, f"nobody{k}@acme.com").status_code == 401
+    assert calls == [portal._DUMMY_HASH]   # a bcrypt check ran even though the account does not exist
+
+
 def test_login_with_other_companys_slug_fails(client, admin_headers, world):
     k = world["k"]
     _account(client, admin_headers, world["acme_a"], f"a{k}@acme.com")
