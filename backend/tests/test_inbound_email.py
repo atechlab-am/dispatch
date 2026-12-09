@@ -55,7 +55,8 @@ def test_webhook_threads_reply_onto_existing_ticket(client, admin_headers, ticke
     monkeypatch.setattr(config, "INBOUND_EMAIL_SECRET", "s3cret")
     r = client.post(
         "/api/inbound-email/s3cret",
-        json=_payload(f"Re: [{ticket_id}] Following up", message_id="msg-thread-1", text="Any update?"),
+        json=_payload(f"Re: [{ticket_id}] Following up", message_id="msg-thread-1", text="Any update?",
+                      sender="inbound@example.com"),
     )
     assert r.status_code == 200
 
