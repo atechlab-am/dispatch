@@ -437,7 +437,7 @@ function Shell({ user, slug, onLogout, onChangePassword, children, branding = DE
 
   return (
     <div style={{ minHeight: "100vh", background: brand.bg, fontFamily: "'Segoe UI', Arial, sans-serif" }}>
-      <header style={{
+      <header className="dp-portal-header" style={{
         background: branding.primary_color, color: onColor,
         padding: "0 32px", height: 56,
         display: "flex", alignItems: "center", justifyContent: "space-between",
@@ -477,7 +477,7 @@ function Shell({ user, slug, onLogout, onChangePassword, children, branding = DE
           <button onClick={onLogout} style={btnStyle}>Sign Out</button>
         </div>
       </header>
-      <main style={{ padding: "32px", maxWidth: 1100, margin: "0 auto" }}>
+      <main className="dp-portal-main" style={{ padding: "32px", maxWidth: 1100, margin: "0 auto" }}>
         {children}
       </main>
     </div>

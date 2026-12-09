@@ -3,7 +3,20 @@
 ## Unreleased
 
 ### Security
+- Inbound-email replies from an address other than the ticket's client email are now stored as internal (staff-only) comments instead of client-visible ones, and replies per ticket are capped at 20 per hour regardless of sender. The URL-path secret is unchanged.
 - Portal login now runs a dummy bcrypt check for unknown emails (no timing-based account enumeration) and matches the email case-insensitively. Per-account lockout is still open.
+
+## [1.75.0] — 2026-12-09
+
+### Added — mobile-friendly layout
+- The staff app and the client portal now work on phones. Below 768px the sidebar becomes a slide-out menu
+  (hamburger button in the top bar; closes on navigation, the backdrop, its close button or Escape), the global
+  search moves to its own row, page padding shrinks, and section/settings tab bars scroll sideways.
+- Multi-column forms and grids stack (stat rows go two-up), tables scroll sideways inside the page instead of
+  widening it, modals fit the screen, and inputs use 16px text so iOS Safari doesn't zoom on focus.
+- The portal header wraps its logo, navigation and account buttons. Layout rules live in `src/mobile.css`
+  (loaded by both apps); `useIsMobile` drives the drawer. Desktop layout is unchanged.
+- Checked at 390px wide in a headless browser across the main staff pages and the portal: no horizontal overflow.
 
 ## [1.74.0] — 2026-11-30
 

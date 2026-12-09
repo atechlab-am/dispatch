@@ -44,7 +44,7 @@ export default function GlobalSearch({ navigate }) {
   const hasAnyResults = results && SECTIONS.some(s => (results[s.key] || []).length > 0);
 
   return (
-    <div ref={boxRef} style={{ position: "relative", width: 280 }}>
+    <div ref={boxRef} className="dp-search" style={{ position: "relative", width: 280 }}>
       <input
         value={query}
         onChange={(e) => { setQuery(e.target.value); setOpen(true); }}

@@ -1,0 +1,71 @@
+/*
+ * Mobile layout (phones and small tablets).
+ *
+ * Most of the UI is styled with inline styles, so these rules use !important
+ * and attribute selectors on the rendered style string to adapt it without
+ * touching every component. The breakpoint must match MOBILE_QUERY in
+ * useIsMobile.js. The sidebar drawer itself is handled in AppNew.jsx.
+ * Loaded by both the staff app (main.jsx) and the client portal (portal/main.jsx).
+ */
+html { -webkit-text-size-adjust: 100%; }
+
+.dp-scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.dp-scroll-x::-webkit-scrollbar { display: none; }
+.dp-scroll-x > * { flex-shrink: 0; white-space: nowrap; }
+
+@media (max-width: 768px) {
+  body { overflow-x: hidden; }
+  img, svg, video, canvas { max-width: 100%; }
+
+  /* 16px inputs stop iOS Safari zooming the page on focus. */
+  input, select, textarea { font-size: 16px !important; max-width: 100%; }
+  button, select, input[type="checkbox"], input[type="radio"] { touch-action: manipulation; }
+
+  /* Multi-column grids stack; four- and three-up stat rows become two-up. */
+  [style*="grid-template-columns"] { grid-template-columns: 1fr !important; }
+  [style*="repeat(4"], [style*="repeat(3"], [style*="repeat(5"], [style*="repeat(6"] {
+    grid-template-columns: 1fr 1fr !important;
+  }
+  [style*="grid-column"] { grid-column: auto !important; }
+
+  /* Wide tables scroll sideways inside the page instead of widening it. */
+  table { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  /* Fixed-width form controls and cards shrink to the screen. */
+  input[style*="width"], select[style*="width"], textarea[style*="width"] { max-width: 100% !important; }
+  form[style*="width"] {
+    max-width: 100% !important;
+  }
+
+  /* Modal overlays: the dialog fits the screen and scrolls. */
+  [style*="position: fixed"][style*="inset: 0"] { padding: 8px !important; align-items: flex-start !important; overflow-y: auto !important; }
+  [style*="position: fixed"][style*="inset: 0"] > * { max-width: 100% !important; width: 100% !important; box-sizing: border-box; }
+  [style*="padding: 28px 32px"] { padding: 18px 16px !important; }
+
+  /* Side-by-side panes (filter rails, sticky side columns) stack. */
+  [style*="flex-shrink: 0"][style*="width: 200px"], [style*="flex-shrink: 0"][style*="width: 220px"],
+  [style*="flex: 0 0 240px"] {
+    width: 100% !important; flex: 0 0 auto !important; position: static !important; min-width: 0 !important;
+  }
+
+  /* Toolbars wrap rather than overflow. */
+  [style*="display: flex"][style*="gap"] { flex-wrap: wrap; }
+
+  .dp-scroll-x { flex-wrap: nowrap !important; }
+
+  /* Client portal header: logo, nav and account buttons wrap onto rows; content gets tighter padding. */
+  .dp-portal-header { height: auto !important; min-height: 56px; padding: 8px 14px !important; row-gap: 8px; }
+  .dp-portal-header > div { gap: 10px !important; flex-wrap: wrap; }
+  .dp-portal-main { padding: 14px !important; }
+
+  /* Header actions join the top bar's own row so the search can take a full row of its own. */
+  .dp-topbar-actions { display: contents !important; }
+  .dp-topbar-actions > * { order: 1; }
+
+  /* Header search takes the full second row; its results fit the screen. */
+  .dp-search { width: 100% !important; flex: 1 1 100%; order: 3 !important; }
+  .dp-search > div { width: 100% !important; }
+
+  /* Notification dropdown and similar popovers stay on screen. */
+  [style*="position: absolute"][style*="width: 3"] { max-width: calc(100vw - 24px) !important; }
+}

@@ -33,6 +33,7 @@ FROM_HEADER_RE = re.compile(r"<([^>]+)>")
 MAX_PAYLOAD_BYTES = 2 * 1024 * 1024   # Postmark caps inbound at 35 MB; text we keep is far smaller
 MAX_BODY_CHARS = 50_000
 MAX_NEW_TICKETS_PER_SENDER_PER_HOUR = 10
+MAX_INBOUND_COMMENTS_PER_TICKET_PER_HOUR = 20
 _MACHINE_SENDER_RE = re.compile(r"^(mailer-daemon|postmaster|no-?reply|do-?not-?reply|bounce[s]?)(\+|@|$)", re.I)
 
 
@@ -136,22 +137,31 @@ def _handle_inbound_email(payload: dict, db: Session) -> None:
         ticket = db.query(Ticket).filter(Ticket.id == match.group(1)).first()
 
     if ticket:
-        # Threading onto an existing ticket. We deliberately do NOT reject replies
-        # where the sender's address doesn't match ticket.client_email — CCed staff,
-        # forwarded threads, and client staff turnover are all legitimate reasons a
-        # different address might reply, and rejecting risks silently dropping a
-        # real client reply. Postmark's inbound payload offers no sender
-        # verification (no SPF/DKIM pass-through) to check anyway. Since these
-        # comments are always non-internal and never touch billing/internal_notes,
-        # the residual risk is limited to client-visible-comment noise, not data
-        # exposure or financial impact.
+        # Threading onto an existing ticket. Replies from an address other than
+        # ticket.client_email are still kept (CCed staff, forwarded threads and
+        # client staff turnover are legitimate) but stored as internal, so they are
+        # staff-visible only and never shown to the client. Postmark's payload
+        # offers no sender verification (no SPF/DKIM pass-through) and the ticket
+        # ID is guessable, so an unverified sender must not create client-visible
+        # comments. The flood cap is per ticket, not per sender, so varying the
+        # From address can't bypass it.
+        now = datetime.now(timezone.utc)
+        recent_inbound = db.query(func.count(TicketComment.id)).filter(
+            TicketComment.ticket_id == ticket.id,
+            TicketComment.author_id.is_(None),
+            TicketComment.created_at >= now - timedelta(hours=1),
+        ).scalar()
+        if recent_inbound >= MAX_INBOUND_COMMENTS_PER_TICKET_PER_HOUR:
+            logger.warning("Inbound email flood on ticket %s; dropping", ticket.id)
+            return
+        sender_matches = sender_email.strip().lower() == (ticket.client_email or "").strip().lower()
         comment = TicketComment(
             ticket_id=ticket.id,
             author_id=None,
             author_label=sender_name or sender_email,
             external_message_id=message_id,
             body=body,
-            is_internal=False,
+            is_internal=not sender_matches,
         )
         db.add(comment)
         db.commit()

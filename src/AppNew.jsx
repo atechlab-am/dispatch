@@ -2,7 +2,7 @@
  * New UI shell — sidebar layout, card-based design, branding-aware.
  * Receives the same props/state as the classic shell via AppShared.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Routes, Route, useLocation, Navigate } from "react-router-dom";
 import { useBranding } from "./branding.jsx";
 import DashboardPage from "./DashboardPage.jsx";
@@ -27,6 +27,7 @@ import SuiteSwitcher from "./SuiteSwitcher.jsx";
 import GlobalSearch from "./GlobalSearch.jsx";
 import SectionTabs, { sectionFor, sectionForExact } from "./SectionTabs.jsx";
 import AppFooter, { FOOTER_HEIGHT } from "./AppFooter.jsx";
+import useIsMobile from "./useIsMobile.js";
 
 // ─── Icon set (inline SVG helpers) ───────────────────────────────────────────
 const Icon = ({ d, size = 18, style = {} }) => (
@@ -132,7 +133,11 @@ export default function AppNew({
 }) {
   const branding = useBranding();
   const location = useLocation();
-  const [collapsed, setCollapsed] = useState(false);
+  const isMobile = useIsMobile();
+  const [collapsedPref, setCollapsed] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  // On phones the sidebar is an off-canvas drawer and is never icon-only.
+  const collapsed = !isMobile && collapsedPref;
   const [settingsTab, setSettingsTab] = useState("users");
 
   const primary    = branding.primaryColor;
@@ -190,7 +195,17 @@ export default function AppNew({
     { path: "/settings",  label: "Settings",   icon: ICONS.settings },
   ];
 
-  const sidebarW = collapsed ? 56 : 220;
+  const sidebarW = collapsed ? 56 : isMobile ? 260 : 220;
+
+  // Close the drawer after navigating, and when the viewport grows past the phone breakpoint.
+  useEffect(() => { setDrawerOpen(false); }, [location.pathname]);
+  useEffect(() => { if (!isMobile) setDrawerOpen(false); }, [isMobile]);
+  useEffect(() => {
+    if (!drawerOpen) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setDrawerOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen]);
 
   const pageTitle = (() => {
     if (location.pathname === "/") return "Dashboard";
@@ -225,16 +240,26 @@ export default function AppNew({
     <div style={{ display: "flex", minHeight: "100vh", background: "var(--dispatch-bg)", fontFamily: "var(--dispatch-font)" }}>
       <UpdateBanner user={user} />
 
-      {/* ── Sidebar ── */}
-      <div style={{
-        width: sidebarW, flexShrink: 0,
-        background: sidebarBg,
-        borderRight: "none",
-        display: "flex", flexDirection: "column",
-        position: "sticky", top: 0, height: "100vh",
-        transition: "width 0.2s ease",
-        zIndex: 50,
-      }}>
+      {isMobile && drawerOpen && (
+        <div data-testid="drawer-backdrop" onClick={() => setDrawerOpen(false)}
+          style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.5)", zIndex: 59 }} />
+      )}
+
+      {/* ── Sidebar (off-canvas drawer on phones) ── */}
+      <div
+        id="app-sidebar"
+        aria-hidden={isMobile && !drawerOpen ? true : undefined}
+        style={{
+          width: sidebarW, flexShrink: 0,
+          background: sidebarBg,
+          borderRight: "none",
+          display: "flex", flexDirection: "column",
+          position: isMobile ? "fixed" : "sticky", top: 0, left: 0, height: "100vh",
+          transition: isMobile ? "transform 0.2s ease" : "width 0.2s ease",
+          transform: isMobile && !drawerOpen ? "translateX(-100%)" : "none",
+          visibility: isMobile && !drawerOpen ? "hidden" : "visible",
+          zIndex: isMobile ? 60 : 50,
+        }}>
         {/* Logo area */}
         <div style={{ padding: collapsed ? "18px 0" : "20px 16px", borderBottom: `1px solid ${sidebarBorder}`, display: "flex", alignItems: "center", justifyContent: collapsed ? "center" : "space-between", minHeight: 64 }}>
           {!collapsed && (
@@ -255,8 +280,8 @@ export default function AppNew({
               }
             </div>
           )}
-          <button onClick={() => setCollapsed(c => !c)} style={{ background: collapseBtn.bg, border: "none", color: collapseBtn.fg, cursor: "pointer", borderRadius: "var(--dispatch-radius-md)", padding: "4px 6px", display: "flex", alignItems: "center", flexShrink: 0 }}>
-            <Icon d={collapsed ? "M9 18l6-6-6-6" : "M15 18l-6-6 6-6"} size={14} />
+          <button aria-label={isMobile ? "Close menu" : collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={() => (isMobile ? setDrawerOpen(false) : setCollapsed(c => !c))} style={{ background: collapseBtn.bg, border: "none", color: collapseBtn.fg, cursor: "pointer", borderRadius: "var(--dispatch-radius-md)", padding: "4px 6px", display: "flex", alignItems: "center", flexShrink: 0 }}>
+            <Icon d={isMobile ? "M18 6L6 18 M6 6l12 12" : collapsed ? "M9 18l6-6-6-6" : "M15 18l-6-6 6-6"} size={14} />
           </button>
         </div>
 
@@ -300,11 +325,17 @@ export default function AppNew({
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
 
         {/* Top bar */}
-        <div style={{ background: "var(--dispatch-surface)", borderBottom: "1px solid var(--dispatch-border)", padding: "0 28px", height: 56, display: "flex", alignItems: "center", justifyContent: "space-between", position: "sticky", top: 0, zIndex: 40, boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
-          <div>
-            <h1 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "var(--dispatch-text)" }}>{pageTitle}</h1>
+        <div style={{ background: "var(--dispatch-surface)", borderBottom: "1px solid var(--dispatch-border)", padding: isMobile ? "8px 12px" : "0 28px", minHeight: 56, display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: isMobile ? "wrap" : "nowrap", rowGap: 8, position: "sticky", top: 0, zIndex: 40, boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, ...(isMobile ? { flex: "1 1 0" } : {}) }}>
+            {isMobile && (
+              <button aria-label="Open menu" aria-controls="app-sidebar" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}
+                style={{ background: "none", border: "1px solid var(--dispatch-border)", borderRadius: "var(--dispatch-radius-sm)", color: "var(--dispatch-text)", cursor: "pointer", padding: 8, display: "flex", alignItems: "center", flexShrink: 0 }}>
+                <Icon d="M3 6h18 M3 12h18 M3 18h18" size={20} />
+              </button>
+            )}
+            <h1 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "var(--dispatch-text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{pageTitle}</h1>
           </div>
-          <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+          <div className="dp-topbar-actions" style={{ display: "flex", gap: 14, alignItems: "center" }}>
             {features?.global_search !== false && <GlobalSearch navigate={navigate} />}
             {features?.notifications !== false && <NotificationBell user={user} navigate={navigate} />}
             <SuiteSwitcher apps={features?.suite_apps} />
@@ -319,7 +350,7 @@ export default function AppNew({
         </div>
 
         {/* Page content */}
-        <div style={{ flex: 1, padding: 28, paddingBottom: 28 + FOOTER_HEIGHT, overflowY: "auto" }}>
+        <div style={{ flex: 1, padding: isMobile ? 14 : 28, paddingBottom: (isMobile ? 14 : 28) + FOOTER_HEIGHT, overflowY: "auto", minWidth: 0 }}>
           <SectionTabs tabs={activeTabs} pathname={location.pathname} onNavigate={navigate} primary={primary} />
           <Routes>
             <Route path="/" element={
@@ -371,7 +402,7 @@ export default function AppNew({
             {isAdmin && <Route path="/portal" element={<PortalPage showToast={showToast} />} />}
             <Route path="/settings"  element={
               <div>
-                <div style={{ display: "flex", gap: 6, marginBottom: 24, borderBottom: "2px solid #e2e8f0", paddingBottom: 0 }}>
+                <div className="dp-scroll-x" style={{ display: "flex", gap: 6, marginBottom: 24, borderBottom: "2px solid #e2e8f0", paddingBottom: 0 }}>
                   {[
                     { id: "users", label: "Users & Account" },
                     ...(isAdmin ? [
@@ -398,7 +429,7 @@ export default function AppNew({
           </Routes>
         </div>
 
-        <AppFooter version={features?.version} offsetLeft={sidebarW} />
+        <AppFooter version={features?.version} offsetLeft={isMobile ? 0 : sidebarW} />
       </div>
 
       {/* Modals */}

@@ -192,3 +192,68 @@ describe("admin-only wiring", () => {
     expect(seen.onDelete).toBeUndefined();
   });
 });
+
+describe("mobile layout", () => {
+  const original = window.matchMedia;
+  afterEach(() => { window.matchMedia = original; });
+  const phone = (matches = true) => {
+    window.matchMedia = vi.fn().mockImplementation((query) => ({
+      matches, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+  };
+
+  test("desktop keeps the sidebar visible and has no menu button", () => {
+    phone(false);
+    renderShell({ path: "/" });
+    expect(screen.queryByRole("button", { name: "Open menu" })).toBeNull();
+    expect(document.getElementById("app-sidebar")).not.toHaveAttribute("aria-hidden");
+    expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
+  });
+
+  test("phone hides the sidebar behind a menu button and opens it as a drawer", () => {
+    phone(true);
+    renderShell({ path: "/" });
+    const sidebar = document.getElementById("app-sidebar");
+    expect(sidebar).toHaveAttribute("aria-hidden", "true");
+    expect(sidebar.style.visibility).toBe("hidden");
+    expect(screen.queryByTestId("drawer-backdrop")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+    expect(sidebar).not.toHaveAttribute("aria-hidden");
+    expect(sidebar.style.visibility).toBe("visible");
+    expect(screen.getByRole("button", { name: "Open menu" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("drawer-backdrop")).toBeInTheDocument();
+  });
+
+  test("the drawer closes from the backdrop, the close button and Escape", () => {
+    phone(true);
+    renderShell({ path: "/" });
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+    const sidebar = document.getElementById("app-sidebar");
+
+    open(); fireEvent.click(screen.getByTestId("drawer-backdrop"));
+    expect(sidebar).toHaveAttribute("aria-hidden", "true");
+
+    open(); fireEvent.click(screen.getByRole("button", { name: "Close menu" }));
+    expect(sidebar).toHaveAttribute("aria-hidden", "true");
+
+    open(); fireEvent.keyDown(window, { key: "Escape" });
+    expect(sidebar).toHaveAttribute("aria-hidden", "true");
+  });
+
+  test("picking a destination navigates (and the drawer closes on the route change)", () => {
+    phone(true);
+    const { navigate } = renderShell({ path: "/" });
+    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Files" })).getByRole("button", { name: "Reports" }));
+    expect(navigate).toHaveBeenCalledWith("/reports");
+  });
+
+  test("phone never shows the icon-only collapsed sidebar", () => {
+    phone(true);
+    renderShell({ path: "/" });
+    // Labels are rendered (not just icons) even though the drawer is closed.
+    expect(document.getElementById("app-sidebar")).toHaveTextContent("Dashboard");
+    expect(document.getElementById("app-sidebar")).toHaveTextContent("Billing");
+  });
+});

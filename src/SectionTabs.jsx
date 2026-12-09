@@ -15,7 +15,7 @@ export function sectionFor(pathname, sections) {
 export default function SectionTabs({ tabs, pathname, onNavigate, primary }) {
   if (!tabs || tabs.length < 2) return null;
   return (
-    <div role="tablist" style={{ display: "flex", gap: 6, marginBottom: 24, borderBottom: "2px solid var(--dispatch-border)" }}>
+    <div role="tablist" className="dp-scroll-x" style={{ display: "flex", gap: 6, marginBottom: 24, borderBottom: "2px solid var(--dispatch-border)" }}>
       {tabs.map(t => {
         const active = pathname === t.path;
         return (

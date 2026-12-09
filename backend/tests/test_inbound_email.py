@@ -90,7 +90,30 @@ def test_webhook_creates_ticket_when_tagged_ticket_not_found(client, admin_heade
     assert any(t["title"] == "Re: [TKT-2020-99999] old ticket" for t in all_tickets)
 
 
-def test_webhook_ignores_sender_mismatch_still_threads(client, admin_headers, ticket_id, monkeypatch):
+def test_webhook_matching_sender_is_client_visible_case_insensitive(client, admin_headers, ticket_id, monkeypatch):
+    monkeypatch.setattr(config, "INBOUND_EMAIL_SECRET", "s3cret")
+    r = client.post(
+        "/api/inbound-email/s3cret",
+        json=_payload(f"Re: [{ticket_id}] foo", message_id="msg-match-1", sender="Inbound@Example.com", text="Real reply"),
+    )
+    assert r.status_code == 200
+    comments = client.get(f"/api/tickets/{ticket_id}/comments", headers=admin_headers).json()
+    assert [c["is_internal"] for c in comments if c["body"] == "Real reply"] == [False]
+
+
+def test_ticket_reply_flood_capped_across_varying_senders(client, admin_headers, ticket_id, monkeypatch):
+    monkeypatch.setattr(config, "INBOUND_EMAIL_SECRET", "s3cret")
+    for i in range(25):
+        r = client.post(
+            "/api/inbound-email/s3cret",
+            json=_payload(f"Re: [{ticket_id}] x", message_id=f"tflood-{i}", sender=f"s{i}@other.com", text=f"flood {i}"),
+        )
+        assert r.status_code == 200
+    comments = client.get(f"/api/tickets/{ticket_id}/comments", headers=admin_headers).json()
+    assert len([c for c in comments if c["body"].startswith("flood ")]) == 20
+
+
+def test_webhook_sender_mismatch_threads_as_internal(client, admin_headers, ticket_id, monkeypatch):
     monkeypatch.setattr(config, "INBOUND_EMAIL_SECRET", "s3cret")
     # ticket_id's client_email is inbound@example.com; sender here is different
     r = client.post(
@@ -99,7 +122,9 @@ def test_webhook_ignores_sender_mismatch_still_threads(client, admin_headers, ti
     )
     assert r.status_code == 200
     comments = client.get(f"/api/tickets/{ticket_id}/comments", headers=admin_headers).json()
-    assert any(c["body"] == "CC'd reply" for c in comments)
+    matching = [c for c in comments if c["body"] == "CC'd reply"]
+    assert len(matching) == 1
+    assert matching[0]["is_internal"] is True
 
 
 def test_webhook_idempotent_on_duplicate_message_id(client, admin_headers, ticket_id, monkeypatch):
