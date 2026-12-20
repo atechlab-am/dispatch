@@ -65,7 +65,14 @@ vi.mock("../api/auth.js", () => ({
   disable2fa: vi.fn(),
 }));
 
+vi.mock("../api/apiKeys.js", () => ({
+  listApiKeys: vi.fn().mockResolvedValue([]),
+  createApiKey: vi.fn(),
+  revokeApiKey: vi.fn(),
+}));
+
 import { listUsers, createUser, changeOwnPassword } from "../api/users.js";
+import { listApiKeys, createApiKey, revokeApiKey } from "../api/apiKeys.js";
 import { me, setup2fa, enable2fa, disable2fa } from "../api/auth.js";
 import { listBackupRuns, triggerBackup, listAvailableBackups, restoreBackup } from "../api/backups.js";
 import {
@@ -556,5 +563,80 @@ describe("SettingsPage — Materials tab categories & bulk edit", () => {
     fireEvent.change(screen.getByPlaceholderText(/e\.g\. 10/i), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: /^Apply$/i }));
     await waitFor(() => expect(bulkAdjustMaterialPrice).toHaveBeenCalledWith([1], "percent", 10));
+  });
+});
+
+
+describe("SettingsPage — API Keys tab", () => {
+  const key = {
+    id: 7, name: "report script", prefix: "dsp_AbCdEfGh", scope: "read", allowed_ips: ["10.10.0.21/32"],
+    status: "active", expires_at: "2027-03-20T00:00:00Z", created_at: "2026-12-20T00:00:00Z",
+    last_used_at: null, last_used_ip: null, revoked_at: null, user_id: 2, user_name: "Tech",
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    listApiKeys.mockResolvedValue([key]);
+  });
+
+  it("is hidden unless the server enables the feature", () => {
+    render(<SettingsPage user={techUser} showToast={vi.fn()} features={{}} />);
+    expect(screen.queryByRole("button", { name: "API Keys" })).toBeNull();
+  });
+
+  it("lists the user's keys by prefix, never the key itself", async () => {
+    render(<SettingsPage user={techUser} showToast={vi.fn()} features={{ api_keys: true }} />);
+    fireEvent.click(screen.getByRole("button", { name: "API Keys" }));
+    expect(await screen.findByText("report script")).toBeInTheDocument();
+    expect(screen.getByText("dsp_AbCdEfGh…")).toBeInTheDocument();
+    expect(screen.getByText(/10\.10\.0\.21\/32/)).toBeInTheDocument();
+    expect(listApiKeys).toHaveBeenCalledWith(false);
+    expect(screen.queryByText("All users")).toBeNull();   // admin-only toggle
+  });
+
+  it("creates a read key by default and shows the new key once", async () => {
+    createApiKey.mockResolvedValue({ ...key, id: 8, name: "agent", key: "dsp_SECRETSECRETSECRET" });
+    render(<SettingsPage user={techUser} showToast={vi.fn()} features={{ api_keys: true }} />);
+    fireEvent.click(screen.getByRole("button", { name: "API Keys" }));
+    fireEvent.click(await screen.findByText("+ New Key"));
+    fireEvent.change(screen.getByPlaceholderText(/nightly report script/), { target: { value: "agent" } });
+    fireEvent.click(screen.getByText("Create Key"));
+    await waitFor(() => expect(createApiKey).toHaveBeenCalledWith({
+      name: "agent", scope: "read", expires_in_days: 90, allowed_ips: null,
+    }));
+    expect(await screen.findByTestId("new-api-key")).toHaveTextContent("dsp_SECRETSECRETSECRET");
+    fireEvent.click(screen.getByText("Done"));
+    await waitFor(() => expect(screen.queryByTestId("new-api-key")).toBeNull());
+  });
+
+  it("sends the chosen scope, expiry and IP allow-list", async () => {
+    createApiKey.mockResolvedValue({ ...key, key: "dsp_x" });
+    render(<SettingsPage user={techUser} showToast={vi.fn()} features={{ api_keys: true }} />);
+    fireEvent.click(screen.getByRole("button", { name: "API Keys" }));
+    fireEvent.click(await screen.findByText("+ New Key"));
+    fireEvent.change(screen.getByPlaceholderText(/nightly report script/), { target: { value: "sync" } });
+    fireEvent.click(screen.getByDisplayValue("write"));
+    fireEvent.change(screen.getByLabelText("Expires after"), { target: { value: "30" } });
+    fireEvent.change(screen.getByPlaceholderText(/leave empty for any address/), { target: { value: "10.10.0.21, 10.10.0.0/24" } });
+    fireEvent.click(screen.getByText("Create Key"));
+    await waitFor(() => expect(createApiKey).toHaveBeenCalledWith({
+      name: "sync", scope: "write", expires_in_days: 30, allowed_ips: ["10.10.0.21", "10.10.0.0/24"],
+    }));
+  });
+
+  it("revokes a key after confirmation", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    revokeApiKey.mockResolvedValue({});
+    render(<SettingsPage user={techUser} showToast={vi.fn()} features={{ api_keys: true }} />);
+    fireEvent.click(screen.getByRole("button", { name: "API Keys" }));
+    fireEvent.click(await screen.findByText("Revoke"));
+    await waitFor(() => expect(revokeApiKey).toHaveBeenCalledWith(7));
+  });
+
+  it("lets admins list every user's keys", async () => {
+    render(<SettingsPage user={adminUser} showToast={vi.fn()} features={{ api_keys: true }} />);
+    fireEvent.click(screen.getByRole("button", { name: "API Keys" }));
+    fireEvent.click(await screen.findByLabelText(/All users/));
+    await waitFor(() => expect(listApiKeys).toHaveBeenCalledWith(true));
+    expect(await screen.findByText("Owner")).toBeInTheDocument();
   });
 });

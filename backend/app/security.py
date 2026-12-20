@@ -5,13 +5,14 @@ from datetime import datetime, timedelta, timezone
 import jwt
 from jwt import PyJWTError as JWTError
 import bcrypt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
 from .config import SECRET_KEY, ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES, REFRESH_TOKEN_EXPIRE_DAYS
 from .database import get_db
 from .models.models import User, RefreshToken, ClientPortalUser, PortalRefreshToken
+from .apikeys import KEY_PREFIX as _API_KEY_PREFIX, authenticate_api_key
 
 bearer_scheme = HTTPBearer()
 
@@ -87,10 +88,15 @@ def create_refresh_token(user_id: int) -> str:
 
 
 def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
     token = credentials.credentials
+    if token.startswith(_API_KEY_PREFIX):
+        # Personal API key (scripts, AI agents): scope, blocked routes, IP allow-list and rate
+        # limit are all enforced in there. See app/apikeys.py.
+        return authenticate_api_key(request, token, db)
     exc = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])

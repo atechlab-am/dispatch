@@ -172,6 +172,7 @@
 - Ticket CSV export restricted to admin role
 - All queries use SQLAlchemy ORM (no raw SQL)
 - **Two-factor authentication (2FA)** — optional TOTP-based 2FA per staff account (Settings → Security): QR-code enrollment, 10 one-time backup codes, disable requires your password **and** an authenticator/backup code. Secrets are encrypted at rest (with `TOTP_ENCRYPTION_KEY` if set, otherwise a key derived from `SECRET_KEY`; see the rotation steps in `.env.example`), Settings → Security shows how many backup codes are left, each code works once, and 5 wrong codes lock the 2FA step for 15 minutes. Off by default (`FEATURE_2FA=false`) — must be explicitly turned on
+- **API keys** — personal keys for scripts and AI agents (Settings → API Keys): each acts as its owner with a read / write / full scope, must expire, can be limited to IP addresses, is rate-limited, and is stored only as a hash (shown once). Keys can't touch passwords, 2FA, user/portal accounts, backups or other keys; changes made with a key are labelled in the audit trail. Off by default (`FEATURE_API_KEYS=false`). See [API & API Keys](api.md)
 
 ### Feature Toggles
 Each feature below can be turned off independently via env vars. A disabled feature's API returns 503 and its nav item/tab/section disappears from the UI:
@@ -190,6 +191,7 @@ Each feature below can be turned off independently via env vars. A disabled feat
 - `FEATURE_BACKUPS` — the scheduled/manual backup loop, the Settings → Backup tab, and the restore flow (default enabled; also requires `BACKUP_NAS_HOST`/`BACKUP_NAS_SHARE` to actually run — see `.env.example`)
 - `FEATURE_LEADS` — the Leads sales-pipeline page, duplicate detection, bulk actions, CSV import/export, and Convert to Client (default enabled)
 - `FEATURE_2FA` — two-factor auth enrollment and enforcement (**default DISABLED** — set to `true` to opt in; unlike every toggle above, this one changes the login flow itself)
+- `FEATURE_API_KEYS` — personal API keys for scripts and AI agents, the Settings → API Keys tab (**default DISABLED**; it adds a way to authenticate). Turning it off stops every key working; keys are kept
 
 The Suite Switcher (see above) isn't a `FEATURE_*` boolean — it's gated per-app by whether `SUITE_PULSE_URL` / `SUITE_TETHER_URL` / `SUITE_FOLIO_URL` / `SUITE_FORGE_URL` / `SUITE_PASSVAULT_URL` / `SUITE_SCOUT_URL` is set, so each sibling app appears independently as soon as its URL is configured.
 

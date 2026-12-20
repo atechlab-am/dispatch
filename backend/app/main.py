@@ -4,7 +4,7 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
@@ -12,10 +12,12 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy.exc import SQLAlchemyError
 
 from . import database as _db
-from .models.models import RefreshToken, PortalRefreshToken, Notification
-from .routers import auth, tickets, users, setup, clients, invoices, dashboard, comments, templates, attachments, recurring, documents, reports, form_templates, version, ticket_documents, portal, audit, timer, payments, notifications, inbound_email, recurring_invoices, appointments, quotes, search, canned_responses, materials, backups, projects, branding, login_branding, portal_branding, document_branding, leads, docs
+from .models.models import RefreshToken, PortalRefreshToken, Notification, User
+from .routers import auth, tickets, users, setup, clients, invoices, dashboard, comments, templates, attachments, recurring, documents, reports, form_templates, version, ticket_documents, portal, audit, timer, payments, notifications, inbound_email, recurring_invoices, appointments, quotes, search, canned_responses, materials, backups, projects, branding, login_branding, portal_branding, document_branding, leads, docs, api_keys
 from .tasks import recurring_ticket_loop, recurring_invoice_loop, sla_escalation_loop, backup_loop, fail_orphaned_backup_runs
 from . import config
+from .apikeys import RequestContextMiddleware
+from .security import get_current_user
 
 
 class _JsonFormatter(logging.Formatter):
@@ -134,7 +136,7 @@ async def lifespan(app: FastAPI):
 
 from .ratelimit import limiter  # one shared limiter for every rate-limited route
 
-app = FastAPI(title="Dispatch API", lifespan=lifespan)
+app = FastAPI(title="Dispatch API", version=version._read_current_version(), lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -145,6 +147,8 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+# Per-request context (records which API key, if any, authenticated the request — see app/apikeys.py).
+app.add_middleware(RequestContextMiddleware)
 
 app.include_router(setup.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
@@ -183,6 +187,15 @@ app.include_router(ticket_documents.router, prefix="/api")
 app.include_router(portal.router, prefix="/api")
 app.include_router(leads.router, prefix="/api")
 app.include_router(docs.router, prefix="/api")
+app.include_router(api_keys.router, prefix="/api")
+
+
+@app.get("/api/openapi.json", include_in_schema=False)
+def openapi_spec(_: User = Depends(get_current_user)):
+    """Machine-readable description of every endpoint, for scripts and AI agents.
+    Needs a staff login or an API key (any scope). The FastAPI default /openapi.json is only
+    reachable inside the Docker network; this is the copy nginx serves."""
+    return app.openapi()
 
 
 @app.get("/health")

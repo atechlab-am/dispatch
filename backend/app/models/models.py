@@ -919,3 +919,32 @@ class LeadActivity(Base):
     occurred_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
     lead = relationship("Lead", back_populates="activities")
+
+
+class ApiKey(Base):
+    """Personal API key for scripts and AI agents (Settings > API Keys).
+
+    A key acts as its owner, with the owner's role, narrowed by `scope`:
+      read  — GET/HEAD only
+      write — everything except deletes (DELETE requests and bulk-delete routes)
+      full  — everything the owner can do
+    Only the SHA-256 of the key is stored; the key itself is shown once, at creation.
+    Some routes refuse keys whatever the scope (see app/apikeys.py BLOCKED_ROUTES).
+    """
+    __tablename__ = "api_keys"
+    __table_args__ = (CheckConstraint("scope IN ('read', 'write', 'full')", name="ck_api_keys_scope"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    prefix = Column(String(16), nullable=False)  # first characters of the key, shown so it can be recognised
+    key_hash = Column(String(64), unique=True, nullable=False, index=True)
+    scope = Column(String(10), nullable=False, default="read")
+    allowed_ips = Column(Text, nullable=True)  # comma-separated IPs/CIDRs; null = any address
+    expires_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+    last_used_at = Column(DateTime, nullable=True)
+    last_used_ip = Column(String(45), nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+
+    user = relationship("User")

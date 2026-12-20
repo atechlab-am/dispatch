@@ -3,6 +3,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from . import config
+from .apikeys import current_api_key_name
 from .models.models import AuditLog, User
 
 
@@ -29,6 +30,10 @@ def write_audit(
     # tasks.py funnels through here, so this is the single gate.
     if not config.FEATURE_AUDIT_LOG:
         return
+    # A change made through an API key says so in the trail, whichever router wrote it.
+    key_name = current_api_key_name()
+    if key_name and actor_id is not None:
+        actor_label = f"{actor_label} (API key: {key_name})"[:255]
     db.add(AuditLog(
         ticket_id=ticket_id,
         invoice_id=invoice_id,

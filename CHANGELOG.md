@@ -6,6 +6,26 @@
 - Inbound-email replies from an address other than the ticket's client email are now stored as internal (staff-only) comments instead of client-visible ones, and replies per ticket are capped at 20 per hour regardless of sender. The URL-path secret is unchanged.
 - Portal login now runs a dummy bcrypt check for unknown emails (no timing-based account enumeration) and matches the email case-insensitively. Per-account lockout is still open.
 
+## [1.76.0] — 2026-12-22
+
+### Added — API keys for scripts and AI agents
+- Personal API keys (Settings → API Keys), sent as `Authorization: Bearer dsp_...`. Any route that accepts a
+  staff login accepts a key. A key acts as its owner, with the owner's role, limited by its scope:
+  **read** (GET/HEAD only), **write** (everything except deletes: DELETE requests and bulk-delete routes) or
+  **full**. New keys default to read.
+- Every key expires (1–`API_KEY_MAX_DAYS` days, default 90 in the UI), can be limited to IP addresses / CIDR
+  ranges, is rate-limited per key (`API_KEY_RATE_LIMIT`, default 300/minute), and is capped at
+  `API_KEY_MAX_PER_USER` active keys (default 10). Only the SHA-256 is stored; the key is shown once.
+- Keys are refused, whatever the scope, on login/refresh/logout/2FA, password change, user and portal account
+  management, backups/restore, and key management itself. `GET /api/auth/me` works (handy to check a key).
+- Revoking a key, its expiry, or deactivating its owner stops it immediately. Admins can list and revoke
+  every user's keys. Last use (time and IP) is shown; each key request is logged with the key's prefix.
+- Audit-trail entries made with a key read "Name (API key: key name)".
+- `GET /api/openapi.json` serves the OpenAPI description of every endpoint to a signed-in user or any key.
+- New in-app doc page **API & API Keys** (`docs/api.md`) with curl examples and guidance for AI agents.
+- Off by default: set `FEATURE_API_KEYS=true` (also passed through `docker-compose.yml`). Migration `0055`
+  adds the `api_keys` table; it runs automatically on container start.
+
 ## [1.75.2] — 2026-12-22
 
 ### Security

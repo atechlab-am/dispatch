@@ -106,6 +106,7 @@ React 18 + Vite · FastAPI · PostgreSQL · nginx · Docker
 - [docs/getting-started.md](docs/getting-started.md) — first boot, setup wizard, right-after-login checklist
 - [docs/features.md](docs/features.md) — full feature-by-feature reference
 - [docs/operations.md](docs/operations.md) — health checks, logs, common failure modes
+- [docs/api.md](docs/api.md) — REST API and personal API keys for scripts and AI agents
 
-All three are also readable inside the running app from the sidebar's **Docs** link, so they
+All four are also readable inside the running app from the sidebar's **Docs** link, so they
 travel with every install rather than living only on GitHub.
