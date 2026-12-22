@@ -218,6 +218,22 @@ def test_blocked_routes_refuse_full_admin_key(client, admin_headers, method, pat
     assert "API key" in r.json()["detail"]
 
 
+@pytest.mark.parametrize("host", ["x?", "x#", "x/api/tickets?", "x\\", "a@b", ""])
+def test_blocked_routes_ignore_the_host_header(client, admin_headers, host):
+    k = _create(client, admin_headers, scope="full")
+    headers = {**_bearer(k["key"]), "Host": host}
+    assert client.post("/api/users", json={}, headers=headers).status_code == 403
+    assert client.get("/api/backups", headers=headers).status_code == 403
+
+
+def test_every_deleting_post_route_is_closed_to_write_keys():
+    from app.apikeys import scope_allows
+    from app.main import app
+    paths = [p for p, ops in app.openapi()["paths"].items() if "post" in ops and "delete" in p.lower()]
+    assert paths
+    assert [p for p in paths if scope_allows("write", "POST", p)] == []
+
+
 def test_auth_me_allowed(client, admin_headers):
     k = _create(client, admin_headers)
     r = client.get("/api/auth/me", headers=_bearer(k["key"]))

@@ -120,4 +120,8 @@ user). Most HTTP clients, code generators and AI tools can read it directly.
 - Administrators can tick **All users** to see and revoke anyone's keys.
 - Deactivating a user stops all of their keys. Changing your password does **not** revoke your keys; revoke
   them yourself if you think a key leaked.
+- **Restoring a backup restores its keys too**: a key revoked after that backup was made works again until you
+  revoke it again. Check the list after a restore.
+- A key is as good as a password. Over plain `http://` anyone who can watch the network can read it, so put
+  Dispatch behind HTTPS before using keys beyond a network you trust.
 - Every request made with a key is written to the backend log with the key's prefix (`docker compose logs backend`).

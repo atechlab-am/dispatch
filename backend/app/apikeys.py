@@ -171,7 +171,7 @@ def authenticate_api_key(request: Request, raw: str, db: Session) -> User:
         raise unauthorized
 
     method = request.method.upper()
-    path = request.url.path
+    path = request.scope["path"]   # what the router matched; request.url is partly built from the Host header
     ip = client_ip(request)
 
     if not ip_allowed(ip, key.allowed_ips):
