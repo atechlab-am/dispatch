@@ -6,6 +6,12 @@
 - Inbound-email replies from an address other than the ticket's client email are now stored as internal (staff-only) comments instead of client-visible ones, and replies per ticket are capped at 20 per hour regardless of sender. The URL-path secret is unchanged.
 - Portal login now runs a dummy bcrypt check for unknown emails (no timing-based account enumeration) and matches the email case-insensitively. Per-account lockout is still open.
 
+## [1.75.2] — 2026-12-22
+
+### Security
+- Removed the Pillow image library, which has a published vulnerability with no fix yet (CVE-2026-137940). Dispatch
+  only used it to draw the 2FA setup QR code, and never the affected part. The code is now an SVG.
+
 ## [1.75.1] — 2026-12-22
 
 ### Fixed — restoring a backup

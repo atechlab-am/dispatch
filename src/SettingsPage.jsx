@@ -1229,7 +1229,7 @@ function SecurityTab({ showToast }) {
         <div style={{ fontSize: 13, color: brand.muted, marginBottom: 16 }}>
           Use an authenticator app (Google Authenticator, Authy, 1Password, etc.) to scan the code below, or enter the secret manually.
         </div>
-        <img src={setupData.qr_code} alt="2FA QR code" style={{ display: "block", marginBottom: 12, border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-md)" }} />
+        <img src={setupData.qr_code} alt="2FA QR code" width={220} height={220} style={{ display: "block", marginBottom: 12, border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-md)" }} />
         <div style={{ fontSize: 12, color: brand.muted, marginBottom: 20 }}>
           Secret: <code style={{ background: brand.bg, padding: "2px 6px", borderRadius: "var(--dispatch-radius-sm)" }}>{setupData.secret}</code>
         </div>

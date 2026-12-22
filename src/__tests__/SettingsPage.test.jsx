@@ -270,7 +270,7 @@ describe("SettingsPage — Security tab (2FA)", () => {
 
   it("walks through setup: QR code shown, then code entry, then backup codes", async () => {
     me.mockResolvedValue({ id: 2, totp_enabled: false });
-    setup2fa.mockResolvedValue({ secret: "ABCDEF123456", qr_code: "data:image/png;base64,zzz" });
+    setup2fa.mockResolvedValue({ secret: "ABCDEF123456", qr_code: "data:image/svg+xml;base64,zzz" });
     enable2fa.mockResolvedValue({ backup_codes: ["aaaa1111", "bbbb2222"] });
 
     render(<SettingsPage user={techUser} showToast={() => {}} features={{ two_factor_auth: true }} />);
@@ -291,7 +291,7 @@ describe("SettingsPage — Security tab (2FA)", () => {
 
   it("shows a rejection toast when the code is wrong", async () => {
     me.mockResolvedValue({ id: 2, totp_enabled: false });
-    setup2fa.mockResolvedValue({ secret: "ABCDEF123456", qr_code: "data:image/png;base64,zzz" });
+    setup2fa.mockResolvedValue({ secret: "ABCDEF123456", qr_code: "data:image/svg+xml;base64,zzz" });
     enable2fa.mockRejectedValue({ response: { data: { detail: "Invalid authentication code" } } });
     const showToast = vi.fn();
 

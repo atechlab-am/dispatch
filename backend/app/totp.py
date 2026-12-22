@@ -20,6 +20,7 @@ import time
 
 import pyotp
 import qrcode
+import qrcode.image.svg
 from cryptography.fernet import Fernet, InvalidToken
 
 from . import config
@@ -97,12 +98,14 @@ def provisioning_uri(secret: str, email: str, issuer: str = "Dispatch") -> str:
 
 
 def qr_code_data_uri(uri: str) -> str:
-    """Render the otpauth:// URI as a PNG data URI for inline <img src=...>."""
-    img = qrcode.make(uri)
+    """Render the otpauth:// URI as an SVG data URI for inline <img src=...>.
+
+    SVG because it needs no imaging library. The "Fill" variant draws a white background, so the code
+    still scans on a dark page."""
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
+    qrcode.make(uri, image_factory=qrcode.image.svg.SvgPathFillImage).save(buf)
     encoded = base64.b64encode(buf.getvalue()).decode("ascii")
-    return f"data:image/png;base64,{encoded}"
+    return f"data:image/svg+xml;base64,{encoded}"
 
 
 def verify_code_step(secret: str | None, code: str, last_step: int | None = None) -> int | None:
