@@ -34,7 +34,7 @@ vi.mock("../api/recurringInvoices.js", () => ({
   updateRecurringInvoice: vi.fn(), deleteRecurringInvoice: vi.fn(),
 }));
 
-import { getInvoice, listInvoices, updateInvoice } from "../api/invoices.js";
+import { attachTickets, getInvoice, listInvoices, listUnbilledTickets, sendInvoiceEmail, updateInvoice } from "../api/invoices.js";
 import { listRecurringInvoices } from "../api/recurringInvoices.js";
 
 const noop = () => {};
@@ -227,4 +227,41 @@ test("Recurring tab shows why a schedule was paused", async () => {
 
   expect(await screen.findByText("Broken Retainer")).toBeInTheDocument();
   expect(screen.getByText(/Paused after 5 failed runs: RuntimeError: client record is gone/)).toBeInTheDocument();
+});
+
+const editInvoice = (showToast = noop) => render(
+  <MemoryRouter initialEntries={["/invoices/INV-2026-00042"]}>
+    <Routes>
+      <Route path="/invoices/:invoiceId" element={<InvoiceEditorRoute showToast={showToast} isAdmin />} />
+    </Routes>
+  </MemoryRouter>
+);
+
+test("a failed send shows the reason from the server and keeps the dialog open", async () => {
+  sendInvoiceEmail.mockRejectedValueOnce({ response: { data: { detail: "Invoice not sent: email is not set up on this server" } } });
+  const showToast = vi.fn();
+  editInvoice(showToast);
+  fireEvent.click(await screen.findByText("✉ Send"));
+  // the dialog's field; the form behind it has one with the same placeholder
+  fireEvent.change(screen.getAllByPlaceholderText("client@example.com")[0], { target: { value: "c@example.com" } });
+  fireEvent.click(screen.getByText("Send Invoice"));
+  await waitFor(() => expect(showToast).toHaveBeenCalledWith("Invoice not sent: email is not set up on this server", "err"));
+  expect(screen.getByText("Send Invoice")).toBeInTheDocument();
+});
+
+test("adding a ticket to a paid invoice: saving afterwards keeps the reopened status", async () => {
+  const base = { id: "INV-2026-00042", ticket_id: null, client_id: null, client_name: "Acme Corp", client_email: "",
+    client_address: "", issue_date: "2026-06-01", due_date: "", notes: "", tax_rate: 0, subtotal: 50, tax_amount: 0 };
+  getInvoice.mockResolvedValueOnce({ ...base, status: "Paid", total: 50, amount_paid: 50, balance: 0, lines: [], linked_tickets: [] });
+  listUnbilledTickets.mockResolvedValueOnce([{ id: "TKT-9", title: "More work", status: "Resolved", created_at: "2026-06-01T00:00:00Z" }]);
+  const reopened = { ...base, status: "Sent", total: 150, amount_paid: 50, balance: 100, linked_tickets: [],
+    lines: [{ id: 1, description: "[TKT-9] Labour", qty: 1, unit_price: 100, amount: 100 }] };
+  attachTickets.mockResolvedValueOnce(reopened);
+  updateInvoice.mockResolvedValueOnce(reopened);
+  editInvoice();
+  fireEvent.click(await screen.findByText("TKT-9"));
+  fireEvent.click(await screen.findByText("+ Add 1 Selected"));
+  await screen.findByDisplayValue("[TKT-9] Labour");
+  fireEvent.click(screen.getByText("Save Changes"));
+  await waitFor(() => expect(updateInvoice).toHaveBeenCalledWith("INV-2026-00042", expect.objectContaining({ status: "Sent" })));
 });

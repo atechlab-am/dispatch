@@ -327,7 +327,7 @@ class RecurringInvoiceIn(BaseModel):
     client_name: str = Field("", max_length=255)
     client_email: str = Field("", max_length=255)
     client_address: str = Field("", max_length=1000)
-    tax_rate: float = 0
+    tax_rate: float = Field(0, ge=0, le=1)   # a fraction: 0.13 is 13%
     notes: str = Field("", max_length=5000)
     auto_send: bool = False
     lines: list[RecurringInvoiceLineIn] = Field(default=[], max_length=200)

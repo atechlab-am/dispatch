@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Routes, Route, useNavigate, useParams, Navigate } from "react-router-dom";
-import { fmt, esc, calcServiceTotal, calcHourTotal, calcMaterialsTotal } from "./helpers.js";
+import { fmt, esc, calcServiceTotal, calcHourTotal, calcMaterialsTotal, invoiceLinesFromTicket } from "./helpers.js";
 import { setTokens, clearTokens, registerLogoutHandler, hasStoredSession, refreshAccessToken, downloadWithAuth } from "./api/client.js";
 import { me, logout as apiLogout } from "./api/auth.js";
 import { listTickets, getTicket, createTicket, updateTicket, deleteTicket } from "./api/tickets.js";
@@ -2769,24 +2769,7 @@ export default function App() {
 
   const handleCreateInvoiceFromTicket = (t, grand) => {
     const today = new Date().toISOString().slice(0, 10);
-    const lines = [];
-    t.services.forEach(sv => {
-      const total = calcServiceTotal(sv);
-      if (total > 0) lines.push({ description: sv.name || "Service", qty: sv.qty || 1, unit_price: total / (sv.qty || 1), amount: total });
-    });
-    t.hourLogs.forEach(hl => {
-      const hrs = parseFloat(hl.hours) || 0;
-      const rate = parseFloat(hl.rate) || 0;
-      if (hrs > 0) lines.push({ description: hl.description || `Labour ${hl.date}`, qty: hrs, unit_price: rate, amount: hrs * rate });
-    });
-    t.materialsUsed.forEach(tm => {
-      const qty = parseFloat(tm.qty) || 0;
-      const unitPrice = parseFloat(tm.unitPrice) || 0;
-      const amount = qty * unitPrice;
-      if (amount > 0) lines.push({ description: tm.name || "Material", qty, unit_price: unitPrice, amount });
-    });
-    const travel = TRAVEL_FEES.find(f => f.id === t.travelFee);
-    if (travel?.fee > 0) lines.push({ description: `Travel (${travel.label})`, qty: 1, unit_price: travel.fee, amount: travel.fee });
+    const lines = invoiceLinesFromTicket(t, TRAVEL_FEES.find(f => f.id === t.travelFee));
     if (lines.length === 0) lines.push({ description: "", qty: 1, unit_price: 0, amount: 0 });
     setInvoiceDraft({
       ticket_id: t.id,

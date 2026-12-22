@@ -86,8 +86,9 @@ function SendEmailModal({ quote, showToast, onClose, onSent }) {
       showToast("Quote sent.", "ok");
       onSent();
       onClose();
-    } catch {
-      showToast("Failed to send quote.", "err");
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      showToast(typeof detail === "string" ? detail : "Failed to send quote.", "err");
     } finally { setSending(false); }
   };
 
