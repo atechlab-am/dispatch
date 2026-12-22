@@ -1,5 +1,7 @@
 import pytest
 
+from app import config
+
 INVOICE_BASE = {
     "client_name": "Invoice Client",
     "client_email": "invoiceclient@example.com",
@@ -250,18 +252,21 @@ def test_invoice_pdf_shows_paid_stamp_once_fully_paid(client, admin_headers):
     assert '<div class="paid-stamp">Paid</div>' in pdf_after.text
 
 
-def test_send_invoice_no_smtp(client, admin_headers, invoice_id):
-    # SMTP_HOST not set in test env → returns 204 (silently skips send)
-    r = client.post(f"/api/invoices/{invoice_id}/send", json={
-        "to": "test@example.com", "message": "Please pay.",
-    }, headers=admin_headers)
-    assert r.status_code == 204
+def test_send_invoice_without_smtp_says_so_and_stays_draft(client, admin_headers, monkeypatch):
+    monkeypatch.setattr(config, "SMTP_HOST", "")
+    iid = client.post("/api/invoices", json=INVOICE_BASE, headers=admin_headers).json()["id"]
+    r = client.post(f"/api/invoices/{iid}/send", json={"to": "x@x.com", "message": ""}, headers=admin_headers)
+    assert r.status_code == 503
+    assert "not set up" in r.json()["detail"]
+    assert client.get(f"/api/invoices/{iid}", headers=admin_headers).json()["status"] == "Draft"
 
 
-def test_send_invoice_marks_sent(client, admin_headers):
+def test_send_invoice_marks_sent(client, admin_headers, monkeypatch):
+    monkeypatch.setattr("app.routers.invoices.mail._send", lambda to, subject, html: None)
     r = client.post("/api/invoices", json=INVOICE_BASE, headers=admin_headers)
     iid = r.json()["id"]
-    client.post(f"/api/invoices/{iid}/send", json={"to": "x@x.com", "message": ""}, headers=admin_headers)
+    r = client.post(f"/api/invoices/{iid}/send", json={"to": "x@x.com", "message": ""}, headers=admin_headers)
+    assert r.status_code == 204
     r = client.get(f"/api/invoices/{iid}", headers=admin_headers)
     assert r.json()["status"] == "Sent"
 
@@ -316,7 +321,7 @@ def _make_ticket_with_client(client, admin_headers, name="Link Co", company="Lin
         "client_phone": "", "client_address": "", "title": "Linked work",
         "description": "", "internal_notes": "", "travel_fee": "travel_none",
         "service_lines": [{"service_id": "svc", "name": "Setup", "type": "flat",
-            "rate": 200, "base": 0, "per_unit": 0, "per_unit_label": "",
+            "rate": 0, "base": 200, "per_unit": 0, "per_unit_label": "",
             "unit_label": "unit", "qty": 1, "extra_qty": 0}],
         "hour_logs": [],
     }, headers=admin_headers)

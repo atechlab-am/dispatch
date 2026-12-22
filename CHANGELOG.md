@@ -6,6 +6,35 @@
 - Inbound-email replies from an address other than the ticket's client email are now stored as internal (staff-only) comments instead of client-visible ones, and replies per ticket are capped at 20 per hour regardless of sender. The URL-path secret is unchanged.
 - Portal login now runs a dummy bcrypt check for unknown emails (no timing-based account enumeration) and matches the email case-insensitively. Per-account lockout is still open.
 
+## [1.75.1] — 2026-12-22
+
+### Fixed — restoring a backup
+- **Restore never worked against PostgreSQL 16.** The request kept its own lock on the users table, so the restore
+  waited for it forever and every other request queued up behind it. Past that, the image's PostgreSQL 17 tools send
+  a setting older servers reject, and the uploads step deleted every file before failing on the volume's mount point.
+- A restore now replaces the database in one transaction and swaps the files in with renames. If anything fails, both
+  are left as they were and the reason is shown. If a table stays busy for 30 seconds it gives up instead of hanging.
+- Backups made by an older version can be restored: tables added since are dropped, and the restart upgrades the data.
+- A restore can't start while a backup is running, and it unpacks on the uploads volume instead of in memory.
+
+### Fixed — billing
+- Attaching a ticket to an invoice bills what the ticket shows. Hourly services were billed on top of their hour logs,
+  and the travel fee was left out. The ticket list, CSV export and invoices now share one calculation (`app/billing.py`).
+- An invoice created from a ticket, or converted from a quote, marks that ticket as invoiced, so it can't be billed
+  again. A quote can't be converted if its work order is already on another invoice, and a voided invoice can't be
+  reinstated if its tickets were invoiced again.
+- Attaching a ticket to a Paid invoice reopens it as Sent instead of closing the new ticket as paid. Voided invoices
+  no longer accept tickets.
+- Flat services with extras are one line at the full price, so saving an invoice no longer changes it by a few cents.
+- Tax rates must be between 0 and 1 (0.13 is 13%).
+
+### Fixed — sending invoices and quotes
+- If the email doesn't go out, including when SMTP isn't set up, you see why and the document stays a Draft. It used to
+  say "sent" and mark it Sent. A recurring invoice that can't be emailed stays a Draft and its owner is notified.
+- Mail connections time out after 15 seconds. **The mail server's TLS certificate is now verified**: a server with a
+  self-signed certificate will be refused.
+- An empty `SMTP_FROM` no longer overrides the default sender.
+
 ## [1.75.0] — 2026-12-09
 
 ### Added — mobile-friendly layout

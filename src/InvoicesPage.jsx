@@ -223,8 +223,9 @@ function SendEmailModal({ invoice, showToast, onClose }) {
       await sendInvoiceEmail(invoice.id, { to, message });
       showToast("Invoice sent.", "ok");
       onClose();
-    } catch {
-      showToast("Failed to send invoice.", "err");
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      showToast(typeof detail === "string" ? detail : "Failed to send invoice.", "err");
     } finally { setSending(false); }
   };
 
@@ -578,8 +579,9 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
 
   const handleInvoiceUpdated = (updated) => {
     setLive(updated);
-    // Re-sync form lines so totals match
-    setForm(p => ({ ...p, lines: updated.lines.map(l => ({ description: l.description, qty: l.qty, unit_price: l.unit_price, amount: l.amount })) }));
+    // Re-sync what adding or removing a ticket can change: the lines, the status (a Paid invoice with a new
+    // ticket goes back to Sent) and the ticket it was created from. Saving would otherwise write old values back.
+    setForm(p => ({ ...p, status: updated.status, ticket_id: updated.ticket_id ?? null, lines: updated.lines.map(l => ({ description: l.description, qty: l.qty, unit_price: l.unit_price, amount: l.amount })) }));
     setTicketRefresh(n => n + 1);
   };
 

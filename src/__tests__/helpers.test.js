@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { fmt, esc, calcServiceTotal, calcHourTotal, calcMaterialsTotal } from '../helpers.js'
+import { fmt, esc, calcServiceTotal, calcHourTotal, calcMaterialsTotal, invoiceLinesFromTicket } from '../helpers.js'
 
 // ─── fmt ─────────────────────────────────────────────────────────────────────
 describe('fmt', () => {
@@ -79,3 +79,32 @@ describe('calcMaterialsTotal', () => {
     expect(calcMaterialsTotal([{ qty: 2, unitPrice: undefined }])).toBe(0))
 })
 
+// ─── invoiceLinesFromTicket ───────────────────────────────────────────────────
+describe('invoiceLinesFromTicket', () => {
+  const ticket = (over) => ({ id: 'TKT-1', services: [], hourLogs: [], materialsUsed: [], ...over })
+
+  it('bills hourly work through the hour logs only', () =>
+    expect(invoiceLinesFromTicket(ticket({
+      services: [{ serviceId: 'h', name: 'Remote', type: 'hourly', rate: 110, qty: 1 }],
+      hourLogs: [{ hours: '2', rate: 110, description: 'Fix' }],
+    }))).toEqual([{ description: '[TKT-1] Fix', qty: 2, unit_price: 110, amount: 220 }]))
+
+  it('covers every kind of charge, each line being qty × unit price', () => {
+    const lines = invoiceLinesFromTicket(ticket({
+      services: [
+        { serviceId: 'f', name: 'Health check', type: 'flat', base: 250, perUnit: 25, extraQty: 6, qty: 1 },
+        { serviceId: 'u', name: 'Setup', type: 'per_unit', rate: 150, qty: 3 },
+      ],
+      materialsUsed: [{ name: 'Cable', qty: 2, unitPrice: 12.5 }],
+    }), { label: '15–30 km', fee: 60 })
+    expect(lines.map(l => l.amount)).toEqual([400, 450, 25, 60])
+    lines.forEach(l => expect(l.qty * l.unit_price).toBe(l.amount))
+    lines.forEach(l => expect(l.description.startsWith('[TKT-1] ')).toBe(true))
+  })
+
+  it('adds nothing for free travel and keeps descriptions within the 500 the API accepts', () => {
+    expect(invoiceLinesFromTicket(ticket(), { label: 'None', fee: 0 })).toEqual([])
+    const [line] = invoiceLinesFromTicket(ticket({ hourLogs: [{ hours: 1, rate: 1, description: 'x'.repeat(900) }] }))
+    expect(line.description).toHaveLength(500)
+  })
+})

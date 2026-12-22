@@ -25,3 +25,28 @@ export const calcHourTotal = (logs) =>
 
 export const calcMaterialsTotal = (items) =>
   items.reduce((s, m) => s + (parseFloat(m.qty) || 0) * (parseFloat(m.unitPrice) || 0), 0);
+
+// Draft invoice lines for a ticket (editor shape). Mirrors ticket_lines() in backend/app/billing.py.
+// Each description starts with [ticket id] so that removing the ticket from the invoice also removes its lines.
+export const invoiceLinesFromTicket = (t, travel) => {
+  const lines = [];
+  const add = (description, qty, unit_price) =>
+    lines.push({ description: `[${t.id}] ${description}`.slice(0, 500), qty, unit_price, amount: qty * unit_price });
+  t.services.forEach((sv) => {
+    const total = calcServiceTotal(sv);
+    if (total <= 0) return;
+    if (sv.type === "per_unit") add(sv.name || "Service", sv.qty || 1, sv.rate || 0);
+    else add(sv.name || "Service", 1, total);
+  });
+  t.hourLogs.forEach((hl) => {
+    const hours = parseFloat(hl.hours) || 0;
+    if (hours > 0) add(hl.description || `Labour ${hl.date}`, hours, parseFloat(hl.rate) || 0);
+  });
+  t.materialsUsed.forEach((tm) => {
+    const qty = parseFloat(tm.qty) || 0;
+    const unitPrice = parseFloat(tm.unitPrice) || 0;
+    if (qty * unitPrice > 0) add(tm.name || "Material", qty, unitPrice);
+  });
+  if (travel?.fee > 0) add(`Travel (${travel.label})`, 1, travel.fee);
+  return lines;
+};

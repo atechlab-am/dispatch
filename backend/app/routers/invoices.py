@@ -1,6 +1,6 @@
 import html as html_lib
 from datetime import datetime, date, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..billing import money as _money, ticket_lines
 from ..database import get_db
 from ..ids import next_id
 from ..models.models import Client, Invoice, InvoiceLine, InvoicePayment, InvoiceStatus, User, Ticket, TicketStatus, ACTIVE_INVOICE_STATUSES
@@ -49,7 +50,7 @@ class InvoiceIn(BaseModel):
     issue_date: date = Field(default_factory=date.today)
     due_date: Optional[date] = None
     notes: str = Field("", max_length=5000)
-    tax_rate: float = 0
+    tax_rate: float = Field(0, ge=0, le=1)   # a fraction: 0.13 is 13%
     lines: list[InvoiceLineIn] = Field(default=[], max_length=200)
 
 
@@ -129,14 +130,6 @@ def _make_invoice_id(db: Session) -> str:
     return next_id(db, Invoice, "INV")
 
 
-_CENT = Decimal("0.01")
-
-
-def _money(value) -> Decimal:
-    """Exact cents (half-up). Going through str() avoids binary-float artefacts like 0.1 + 0.2."""
-    return Decimal(str(value)).quantize(_CENT, rounding=ROUND_HALF_UP)
-
-
 def _line_amount(line) -> Decimal:
     """A line's amount is always qty x unit price, computed here. The client-supplied `amount` is
     ignored: totals used to be summed from it, so a tampered or stale value changed what was billed."""
@@ -147,6 +140,35 @@ def _compute_totals(lines: list[InvoiceLineIn], tax_rate: float):
     subtotal = sum((_line_amount(l) for l in lines), Decimal("0"))
     tax_amount = _money(subtotal * Decimal(str(tax_rate)))
     return float(subtotal), float(tax_amount), float(subtotal + tax_amount)
+
+
+def _recompute_totals(inv: Invoice, db: Session) -> None:
+    """Re-derive the invoice's totals from its saved lines."""
+    db.flush()
+    amounts = db.query(InvoiceLine.amount).filter(InvoiceLine.invoice_id == inv.id).all()
+    subtotal = sum((_money(a) for (a,) in amounts), Decimal("0"))
+    tax = _money(subtotal * Decimal(str(inv.tax_rate)))
+    inv.subtotal, inv.tax_amount, inv.total = subtotal, tax, subtotal + tax
+    inv.updated_at = datetime.now(timezone.utc)
+
+
+def _billed_on(db: Session, ticket: Ticket, *, exclude: Optional[str] = None) -> Optional[str]:
+    """The live (not void) invoice that already bills this ticket, if any."""
+    from ..models.models import invoice_tickets
+    row = (
+        db.query(Invoice.id)
+        .join(invoice_tickets, invoice_tickets.c.invoice_id == Invoice.id)
+        .filter(invoice_tickets.c.ticket_id == ticket.id, Invoice.status != InvoiceStatus.void, Invoice.id != (exclude or ""))
+        .first()
+    )
+    return row[0] if row else None
+
+
+def link_ticket(inv: Invoice, ticket: Ticket) -> None:
+    """Record that `inv` bills `ticket`, so the ticket is not offered for invoicing again."""
+    if ticket not in inv.linked_tickets:
+        inv.linked_tickets.append(ticket)
+    ticket.billing_status = "invoiced"
 
 
 def _paid_total(inv: Invoice) -> Decimal:
@@ -314,6 +336,11 @@ def create_invoice(
     subtotal, tax_amount, total = _compute_totals(body.lines, body.tax_rate)
     if body.status == InvoiceStatus.paid and total > 0:
         raise HTTPException(status_code=400, detail="An invoice becomes Paid by recording payments, not by creating it as Paid")
+    source_ticket = db.query(Ticket).filter(Ticket.id == body.ticket_id).first() if body.ticket_id else None
+    if source_ticket and source_ticket.billing_status in ("invoiced", "paid"):
+        other = _billed_on(db, source_ticket)
+        raise HTTPException(status_code=409, detail=f"Ticket {source_ticket.id} is already {source_ticket.billing_status}"
+                                                    + (f" on invoice {other}" if other else "") + " and cannot be billed again")
     now = datetime.now(timezone.utc)
     inv = Invoice(
         id=_make_invoice_id(db),
@@ -338,6 +365,9 @@ def create_invoice(
     db.flush()
     for l in body.lines:
         db.add(InvoiceLine(invoice_id=inv.id, description=l.description, qty=l.qty, unit_price=l.unit_price, amount=_line_amount(l)))
+    if source_ticket and inv.status != InvoiceStatus.void:
+        link_ticket(inv, source_ticket)
+        _sync_ticket_billing(inv, db, actor_id=current_user.id, actor_label=current_user.name)
     db.commit()
     db.refresh(inv)
     return _enrich(inv)
@@ -407,6 +437,11 @@ def update_invoice(
     subtotal, tax_amount, total = _compute_totals(body.lines, body.tax_rate)
     _check_status_change(inv, body.status, _money(total))
     old_status = inv.status
+    if old_status == InvoiceStatus.void and body.status != InvoiceStatus.void:
+        # Voiding released its tickets; bringing it back must not bill one that was invoiced again since.
+        rebilled = [f"{t.id} (now on {other})" for t in inv.linked_tickets if (other := _billed_on(db, t, exclude=inv.id))]
+        if rebilled:
+            raise HTTPException(status_code=409, detail=f"Can't reinstate this invoice, its tickets were invoiced again: {', '.join(rebilled)}")
     inv.ticket_id = body.ticket_id
     inv.client_id = body.client_id
     inv.client_name = body.client_name
@@ -504,10 +539,12 @@ def attach_tickets(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Attach tickets to an invoice and import their service lines + hour logs as invoice lines."""
+    """Attach tickets to an invoice and import everything they charge for as invoice lines."""
     inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
     if not inv:
         raise HTTPException(status_code=404, detail="Invoice not found")
+    if inv.status == InvoiceStatus.void:
+        raise HTTPException(status_code=400, detail="Tickets can't be added to a voided invoice")
 
     # A ticket that is already invoiced or paid (on any invoice) must not be billed
     # again. Validate up-front so the whole request is rejected atomically rather than
@@ -532,55 +569,20 @@ def attach_tickets(
         if ticket in inv.linked_tickets:
             continue
 
-        inv.linked_tickets.append(ticket)
-        ticket.billing_status = "invoiced"
-
-        # Import service lines
-        for sl in ticket.service_lines:
-            qty = sl.qty + (sl.extra_qty or 0)
-            unit = float(sl.base) + float(sl.per_unit) * float(sl.extra_qty or 0)
-            amount = round(float(sl.rate) * qty if float(sl.rate) > 0 else unit, 2)
+        link_ticket(inv, ticket)
+        for line in ticket_lines(ticket):
             db.add(InvoiceLine(
                 invoice_id=inv.id,
-                description=f"[{ticket.id}] {sl.name}",
-                qty=qty,
-                unit_price=round(float(sl.rate) if float(sl.rate) > 0 else unit / max(qty, 1), 2),
-                amount=amount,
+                description=f"[{ticket.id}] {line.description}"[:500],   # detach_ticket finds these by the prefix
+                qty=line.qty,
+                unit_price=line.unit_price,
+                amount=line.amount,
             ))
 
-        # Import hour logs
-        for hl in ticket.hour_logs:
-            hours = float(hl.hours)
-            rate = float(hl.rate)
-            db.add(InvoiceLine(
-                invoice_id=inv.id,
-                description=f"[{ticket.id}] Labour{' — ' + hl.description if hl.description else ''}",
-                qty=hours,
-                unit_price=rate,
-                amount=round(hours * rate, 2),
-            ))
-
-        # Import materials used
-        for tm in ticket.materials_used:
-            unit_price = float(tm.unit_price)
-            db.add(InvoiceLine(
-                invoice_id=inv.id,
-                description=f"[{ticket.id}] {tm.name}",
-                qty=tm.qty,
-                unit_price=unit_price,
-                amount=round(unit_price * tm.qty, 2),
-            ))
-
-    db.flush()
-    # Recompute totals
-    all_lines = db.query(InvoiceLine).filter(InvoiceLine.invoice_id == inv.id).all()
-    subtotal = round(sum(float(l.amount) for l in all_lines), 2)
-    tax = round(subtotal * float(inv.tax_rate), 2)
-    inv.subtotal = subtotal
-    inv.tax_amount = tax
-    inv.total = round(subtotal + tax, 2)
-    inv.updated_at = datetime.now(timezone.utc)
-    # Keep billing status consistent with the invoice (e.g. paid invoice → paid tickets)
+    _recompute_totals(inv, db)
+    # A Paid invoice that now has money owing goes back to Sent before its tickets are synced;
+    # otherwise the new tickets would be marked paid and closed without being paid for.
+    _reconcile_payment_status(inv, db, actor_id=current_user.id, actor_label=current_user.name)
     _sync_ticket_billing(inv, db, actor_id=current_user.id, actor_label=current_user.name)
     db.commit()
     db.refresh(inv)
@@ -592,7 +594,7 @@ def detach_ticket(
     invoice_id: str,
     ticket_id: str,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
     """Remove a ticket from an invoice, drop its imported lines, and recompute totals."""
     inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
@@ -601,6 +603,8 @@ def detach_ticket(
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
     if ticket and ticket in inv.linked_tickets:
         inv.linked_tickets.remove(ticket)
+        if inv.ticket_id == ticket_id:
+            inv.ticket_id = None   # it was created from this ticket, but no longer bills it
 
         # Drop the line items that were imported from this ticket so the invoice
         # total no longer charges for a ticket that is no longer linked.
@@ -608,16 +612,7 @@ def detach_ticket(
             InvoiceLine.invoice_id == inv.id,
             InvoiceLine.description.like(f"[{ticket_id}]%"),
         ).delete(synchronize_session=False)
-        db.flush()
-
-        # Recompute totals from the remaining lines
-        remaining = db.query(InvoiceLine).filter(InvoiceLine.invoice_id == inv.id).all()
-        subtotal = round(sum(float(l.amount) for l in remaining), 2)
-        tax = round(subtotal * float(inv.tax_rate), 2)
-        inv.subtotal = subtotal
-        inv.tax_amount = tax
-        inv.total = round(subtotal + tax, 2)
-        inv.updated_at = datetime.now(timezone.utc)
+        _recompute_totals(inv, db)
 
         # Only revert to unbilled if not on another invoice
         from ..models.models import invoice_tickets
@@ -626,6 +621,7 @@ def detach_ticket(
         ).fetchall()
         if not still_linked:
             ticket.billing_status = "unbilled"
+        _reconcile_payment_status(inv, db, actor_id=current_user.id, actor_label=current_user.name)
     db.commit()
     db.refresh(inv)
     return _enrich(inv)
@@ -914,8 +910,8 @@ class SendInvoiceIn(BaseModel):
 
 
 def _send_invoice_email(inv: Invoice, to: str, message: str, db: Session) -> None:
-    """Build and send the invoice HTML email, then mark Sent if still Draft.
-    Shared by the manual send-invoice endpoint and the recurring-invoice
+    """Build and send the invoice HTML email, then mark Sent if still Draft. Raises mail.EmailError
+    if it did not go out, leaving the status alone. Shared by the manual send-invoice endpoint and the recurring-invoice
     auto-send path so the template/status-flip logic lives in one place."""
     branding = get_document_branding(db)
     paid = round(float(sum(p.amount for p in inv.payments)), 2)
@@ -989,4 +985,7 @@ def send_invoice(
     inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
     if not inv:
         raise HTTPException(status_code=404, detail="Invoice not found")
-    _send_invoice_email(inv, body.to, body.message, db)
+    try:
+        _send_invoice_email(inv, body.to, body.message, db)
+    except mail.EmailError as e:
+        raise HTTPException(status_code=e.status_code, detail=f"Invoice not sent: {e}")

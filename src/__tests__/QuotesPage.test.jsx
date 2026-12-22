@@ -23,7 +23,7 @@ vi.mock("../api/clients.js", () => ({ listClients: vi.fn().mockResolvedValue([])
 vi.mock("../api/materials.js", () => ({ listMaterials: vi.fn().mockResolvedValue([]) }));
 vi.mock("../api/client.js", () => ({ openPdfWithAuth: vi.fn() }));
 
-import { getQuote, listQuotes } from "../api/quotes.js";
+import { getQuote, listQuotes, sendQuoteEmail } from "../api/quotes.js";
 
 const noop = () => {};
 
@@ -124,4 +124,21 @@ describe("Service line type", () => {
     await waitFor(() => expect(descInput.value).toBe("IT Health Check"));
     expect(screen.getAllByText("250.00", { exact: false }).length).toBeGreaterThan(0);
   });
+});
+
+test("a failed send shows the reason from the server", async () => {
+  sendQuoteEmail.mockRejectedValueOnce({ response: { data: { detail: "Quote not sent: the mail server could not be reached" } } });
+  const showToast = vi.fn();
+  render(
+    <MemoryRouter initialEntries={["/quotes/QUO-2026-00042"]}>
+      <Routes>
+        <Route path="/quotes/:quoteId" element={<QuoteEditorRoute showToast={showToast} />} />
+      </Routes>
+    </MemoryRouter>
+  );
+  fireEvent.click(await screen.findByText("✉ Send"));
+  // the dialog's field; the form behind it has one with the same placeholder
+  fireEvent.change(screen.getAllByPlaceholderText("client@example.com")[0], { target: { value: "c@example.com" } });
+  fireEvent.click(screen.getByText("Send Quote"));
+  await waitFor(() => expect(showToast).toHaveBeenCalledWith("Quote not sent: the mail server could not be reached", "err"));
 });

@@ -35,6 +35,11 @@ logger = logging.getLogger(__name__)
 FILENAME_PREFIX = "dispatch-backup-"
 FILENAME_SUFFIX = ".tar.gz"
 _FILENAME_RE = re.compile(r"dispatch-backup-\d{8}-\d{6}\.tar\.gz")
+_WORK_PREFIX = ".restore-"   # restore's working folder, inside the uploads volume
+
+
+class RestoreError(Exception):
+    """A restore did not complete. The message is safe to show to an admin."""
 
 
 def is_valid_backup_filename(filename: str) -> bool:
@@ -115,16 +120,70 @@ def _dump_database(dest_path: Path) -> None:
     )
 
 
-def _restore_database(dump_path: Path) -> None:
-    parts = _db_connection_parts()
+# Empties the schema before the restore. Dropping everything that is there now (rather than only what
+# the backup contains, as pg_restore --clean does) is what lets a backup from an older version be
+# restored: tables added since then would otherwise block the drops through their foreign keys.
+# Waiting for a table is capped, so a busy app makes the restore fail cleanly instead of hanging.
+_EMPTY_SCHEMA_SQL = """\
+SET lock_timeout = '30s';
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT format('public.%I', relname) AS name, relkind FROM pg_class
+           WHERE relnamespace = 'public'::regnamespace AND relkind IN ('v', 'm', 'r', 'p', 'S') LOOP
+    EXECUTE format('DROP %s IF EXISTS %s CASCADE', CASE r.relkind
+      WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, r.name);
+  END LOOP;
+  FOR r IN SELECT format('public.%I', typname) AS name FROM pg_type
+           WHERE typnamespace = 'public'::regnamespace AND typtype = 'e' LOOP
+    EXECUTE format('DROP TYPE IF EXISTS %s CASCADE', r.name);
+  END LOOP;
+END $$;
+"""
+
+
+def _pg_error(e: subprocess.CalledProcessError) -> str:
+    """The error line only: the DETAIL/CONTEXT lines around it can quote row contents."""
+    lines = [l.strip() for l in (e.stderr or "").splitlines() if "error:" in l.lower()]
+    return (lines[0] if lines else f"{e.cmd[0]} exited with status {e.returncode}")[:300]
+
+
+def _write_restore_script(dump_path: Path, script_path: Path) -> None:
+    """Turn the dump into SQL the server accepts. The image's client tools can be newer than the server,
+    and pg_restore 17+ opens with a SET that PostgreSQL 16 and older reject, which used to fail every restore."""
+    raw = script_path.with_suffix(".raw")
     subprocess.run(
-        [
-            "pg_restore", "--clean", "--if-exists", "--no-owner",
-            "-h", parts["host"], "-p", parts["port"], "-U", parts["user"],
-            "-d", parts["dbname"], str(dump_path),
-        ],
-        env=_pg_env(parts), check=True, capture_output=True, text=True,
+        ["pg_restore", "--no-owner", "--no-privileges", "-f", str(raw), str(dump_path)],
+        check=True, capture_output=True, text=True,
     )
+    with open(raw, "rb") as src, open(script_path, "wb") as dst:
+        for line in src:
+            if line.startswith(b"CREATE "):   # end of the opening SETs: copy the rest (rows included) untouched
+                dst.write(line)
+                break
+            if not line.startswith(b"SET transaction_timeout"):
+                dst.write(line)
+        shutil.copyfileobj(src, dst)
+    raw.unlink()
+
+
+def _restore_database(dump_path: Path) -> None:
+    """Replace the whole database with the dump, in one transaction: it either all happens or none of it does."""
+    parts = _db_connection_parts()
+    script, empty = dump_path.with_suffix(".sql"), dump_path.with_name("empty-schema.sql")
+    try:
+        _write_restore_script(dump_path, script)
+        empty.write_text(_EMPTY_SCHEMA_SQL)
+        subprocess.run(
+            [
+                "psql", "-X", "-q", "--single-transaction", "-v", "ON_ERROR_STOP=1",
+                "-h", parts["host"], "-p", parts["port"], "-U", parts["user"], "-d", parts["dbname"],
+                "-o", os.devnull, "-f", str(empty), "-f", str(script),
+            ],
+            env=_pg_env(parts), check=True, capture_output=True, text=True,
+        )
+    except subprocess.CalledProcessError as e:
+        raise RestoreError(f"the database could not be replaced ({_pg_error(e)}). Nothing was changed.") from e
 
 
 def _dir_size_bytes(path: Path) -> int:
@@ -155,7 +214,8 @@ def _build_archive(archive_path: Path, work_dir: Path) -> dict:
         tar.add(dump_path, arcname="db.dump")
         tar.add(manifest_path, arcname="manifest.json")
         if uploads_dir.exists():
-            tar.add(uploads_dir, arcname="uploads")
+            tar.add(uploads_dir, arcname="uploads",
+                    filter=lambda m: None if m.name.startswith(f"uploads/{_WORK_PREFIX}") else m)
 
     return manifest
 
@@ -252,27 +312,59 @@ def download_backup(filename: str, dest_dir: Path) -> Path:
     return local_path
 
 
-def restore_backup(filename: str) -> None:
-    """Destructive: downloads the named backup, restores the DB (--clean --if-exists
-    drops and recreates existing objects), and replaces the entire uploads directory
-    with the backup's contents. Raises on any failure — callers must handle this as
-    the "app is about to become unavailable" signal it is."""
-    with tempfile.TemporaryDirectory(prefix="dispatch-restore-") as tmp:
-        work_dir = Path(tmp)
-        archive_path = download_backup(filename, work_dir)
+def _move_contents(src: Path, dst: Path) -> None:
+    """Move everything in src into dst (same volume, so these are renames). Puts it all back if one fails."""
+    moved = []
+    try:
+        for entry in sorted(src.iterdir()):
+            if entry.name.startswith(_WORK_PREFIX):
+                continue
+            entry.rename(dst / entry.name)
+            moved.append(entry.name)
+    except OSError:
+        for name in moved:
+            (dst / name).rename(src / name)
+        raise
 
-        extract_dir = work_dir / "extracted"
+
+def restore_backup(filename: str) -> None:
+    """Destructive: replaces the database and every uploaded file with the named backup's. If any step
+    fails, both are left as they were and an exception is raised.
+
+    The uploads directory is a volume's mount point: it can be emptied but never removed (rmtree deletes
+    every file in it and then fails on the directory). So the work happens in a folder inside it, which also
+    keeps the swap down to renames and a big backup out of the container's in-memory /tmp."""
+    uploads_dir = Path(config.UPLOAD_DIR)
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    work_dir = Path(tempfile.mkdtemp(prefix=_WORK_PREFIX, dir=uploads_dir))
+    try:
+        archive_path = download_backup(filename, work_dir)
+        extract_dir, replaced = work_dir / "extracted", work_dir / "replaced"
         extract_dir.mkdir()
+        replaced.mkdir()
         with tarfile.open(archive_path, "r:gz") as tar:
             tar.extractall(extract_dir, filter="data")
+        archive_path.unlink()
+        new_uploads = extract_dir / "uploads"
+        new_uploads.mkdir(exist_ok=True)   # a backup taken before anything was uploaded has none
 
-        _restore_database(extract_dir / "db.dump")
-
-        uploads_dir = Path(config.UPLOAD_DIR)
-        backed_up_uploads = extract_dir / "uploads"
-        if uploads_dir.exists():
-            shutil.rmtree(uploads_dir)
-        if backed_up_uploads.exists():
-            shutil.copytree(backed_up_uploads, uploads_dir)
-        else:
-            uploads_dir.mkdir(parents=True, exist_ok=True)
+        # Files first: that step can be undone, a committed database can't.
+        _move_contents(uploads_dir, replaced)
+        try:
+            _move_contents(new_uploads, uploads_dir)
+            try:
+                _restore_database(extract_dir / "db.dump")
+            except BaseException:
+                _move_contents(uploads_dir, new_uploads)
+                raise
+        except BaseException:
+            _move_contents(replaced, uploads_dir)
+            raise
+    except Exception:
+        if any((work_dir / "replaced").glob("*")):
+            # Undoing the swap failed too. Never delete the only copy of the files.
+            logger.critical("Restore failed and the previous uploads are still in %s", work_dir / "replaced")
+            raise RestoreError(f"the uploaded files could not be put back; they are safe in {work_dir / 'replaced'}")
+        shutil.rmtree(work_dir, ignore_errors=True)
+        raise
+    shutil.rmtree(work_dir, ignore_errors=True)

@@ -195,6 +195,8 @@ def _fire_recurring_invoice(db, r, now):
     from .models.models import Invoice, InvoiceLine
     from .routers.invoices import _make_invoice_id, _compute_totals, _send_invoice_email, InvoiceLineIn
     from .audit import write_audit
+    from .email import EmailError
+    from .notifications import create_notification
 
     invoice_id = _make_invoice_id(db)
     month_label = now.strftime("%B %Y")
@@ -241,7 +243,13 @@ def _fire_recurring_invoice(db, r, now):
 
     if r.auto_send and r.client_email:
         db.refresh(invoice)
-        _send_invoice_email(invoice, r.client_email, "", db)
+        try:
+            _send_invoice_email(invoice, r.client_email, "", db)
+        except EmailError as e:
+            # The invoice exists, so this is not a failed run (retrying would bill the client twice).
+            # It stays a Draft; tell whoever owns the schedule to send it.
+            create_notification(db, user_id=r.created_by, ticket_id=None, kind="invoice_not_sent",
+                                message=f"Recurring invoice {invoice_id} was created but not emailed: {e}"[:500])
         db.commit()
     logger.info("Recurring invoice fired: %s → %s (auto_send=%s)", r.name, invoice_id, r.auto_send)
 

@@ -11,13 +11,13 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..ids import next_id
 from ..models.models import (
-    Quote, QuoteLine, QuoteLineType, QuoteStatus, Invoice, InvoiceLine, InvoiceStatus, User,
+    AuditLog, Quote, QuoteLine, QuoteLineType, QuoteStatus, Invoice, InvoiceLine, InvoiceStatus, User,
     Ticket, HourLog, TicketType, TicketStatus, TicketPriority, ClientType, TravelFee, ACTIVE_QUOTE_STATUSES,
 )
 from ..security import get_current_user
 from .. import email as mail
 from ..audit import write_audit
-from .invoices import _compute_totals, _line_amount   # shared exact-cents math; line amount = qty x unit price, server-side
+from .invoices import _billed_on, _compute_totals, _line_amount, link_ticket   # shared exact-cents math; line amount = qty x unit price, server-side
 from .. import config
 from ..document_branding import get_document_branding, logo_html, render_template, TemplateRenderError
 
@@ -54,7 +54,7 @@ class QuoteIn(BaseModel):
     issue_date: date = Field(default_factory=date.today)
     expiry_date: Optional[date] = None
     notes: str = Field("", max_length=5000)
-    tax_rate: float = 0
+    tax_rate: float = Field(0, ge=0, le=1)   # a fraction: 0.13 is 13%
     lines: list[QuoteLineIn] = Field(default=[], max_length=200)
 
 
@@ -324,6 +324,14 @@ def _make_invoice_id(db: Session) -> str:
     return next_id(db, Invoice, "INV")
 
 
+def _is_work_order(db: Session, q: Quote) -> bool:
+    """Was the quote's ticket created by approving it? Then the ticket is seeded with the quote's own lines."""
+    return db.query(AuditLog.id).filter(
+        AuditLog.ticket_id == q.ticket_id, AuditLog.action == "created",
+        AuditLog.field == "quote", AuditLog.new_value == q.id,
+    ).first() is not None
+
+
 @router.post("/{quote_id}/convert", status_code=status.HTTP_201_CREATED)
 def convert_quote_to_invoice(
     quote_id: str,
@@ -332,7 +340,9 @@ def convert_quote_to_invoice(
 ):
     """Approved quotes only — creates an Invoice copying the quote's client/lines/tax,
     marks the quote converted, and logs the creation on the resulting invoice's audit
-    trail (quotes have no audit trail of their own)."""
+    trail (quotes have no audit trail of their own).
+
+    The quote's ticket is linked to the new invoice, so its hour logs can't be invoiced a second time."""
     _require_quotes_enabled()
     q = db.query(Quote).filter(Quote.id == quote_id).first()
     if not q:
@@ -341,6 +351,12 @@ def convert_quote_to_invoice(
         raise HTTPException(status_code=400, detail="Only Approved quotes can be converted to an invoice")
     if q.converted_invoice_id:
         raise HTTPException(status_code=400, detail="Quote was already converted to an invoice")
+    ticket = db.query(Ticket).filter(Ticket.id == q.ticket_id).first() if q.ticket_id else None
+    ticket_is_billed = ticket is not None and ticket.billing_status in ("invoiced", "paid")
+    if ticket_is_billed and _is_work_order(db, q):
+        other = _billed_on(db, ticket)
+        raise HTTPException(status_code=409, detail=f"This quote's work order {ticket.id} is already {ticket.billing_status}"
+                                                    + (f" on invoice {other}" if other else "") + ", so converting it would bill the work twice")
 
     now = datetime.now(timezone.utc)
     inv = Invoice(
@@ -365,6 +381,8 @@ def convert_quote_to_invoice(
     db.flush()
     for l in q.lines:
         db.add(InvoiceLine(invoice_id=inv.id, description=l.description, qty=l.qty, unit_price=l.unit_price, amount=l.amount))
+    if ticket and not ticket_is_billed:
+        link_ticket(inv, ticket)
     q.converted_invoice_id = inv.id
     write_audit(db, invoice_id=inv.id, actor_id=current_user.id, actor_label=current_user.name,
                 action="created", field="quote", new_value=q.id)
@@ -591,7 +609,10 @@ def send_quote(
       <div class="footer">{company_name_safe} &nbsp;|&nbsp; {website_safe}</div>
     </div></body></html>"""
 
-    mail._send(body.to, f"Quote {q.id} from {branding.company_name}", html)
+    try:
+        mail._send(body.to, f"Quote {q.id} from {branding.company_name}", html)
+    except mail.EmailError as e:
+        raise HTTPException(status_code=e.status_code, detail=f"Quote not sent: {e}")
     if q.status == QuoteStatus.draft:
         q.status = QuoteStatus.sent
         q.updated_at = datetime.now(timezone.utc)

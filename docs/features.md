@@ -55,7 +55,8 @@
 - **Portal Access** button on both business and residential client detail pages deep-links straight to the Portal admin page, pre-filtered and expanded to that client, for provisioning portal access without leaving the Clients tab
 
 ### Invoices
-- Create invoices manually or directly from a ticket
+- Create invoices manually or directly from a ticket. Either way the ticket is marked as invoiced and can't be billed twice; an invoice charges exactly what its tickets show (services, hours, materials and travel fee), and adding a ticket to a Paid invoice reopens it
+- Sending an invoice or quote needs SMTP to be set up; if the email can't be sent you see why and the document stays a Draft
 - Line amounts and totals are always computed on the server (qty × unit price, exact cents) — never taken from what the browser sends
 - **Paid comes from payments**: record payments (admin) and the invoice becomes Paid when they cover the total, closing its linked tickets. You can't set Paid by hand, a Paid invoice can only be voided, and deleting a payment reopens it. Payments larger than the balance are refused; voiding an invoice releases its tickets for re-invoicing
 - Online card payments (Stripe) are credited only once Stripe reports them paid, in the configured currency (`STRIPE_CURRENCY`); an overpayment or a payment after voiding is recorded and flagged so it can be refunded
@@ -70,7 +71,7 @@
 
 ### Quotes/Estimates
 - Send a quote (Draft → Sent → Approved/Rejected/Expired) with the same line-item/tax/PDF/email shape as invoices — list defaults to an **Active** view (Draft, Sent), one click away from "All"
-- One-click **Convert to Invoice** on an Approved quote — copies client, line items, and totals into a new Draft invoice
+- One-click **Convert to Invoice** on an Approved quote — copies client, line items, and totals into a new Draft invoice and marks the quote's ticket as invoiced
 - Draft is the only editable state; Sent/Approved/Rejected/Expired are locked to preserve what the client actually saw
 - **Materials catalog** — each quote line is tagged Labor, Material, or Service; Material lines search a reusable parts catalog (Settings → Materials, admin-managed) to autofill description and unit price, and round quantity up to the nearest whole unit. Materials have an optional **category** (free text with autocomplete) — the catalog is grouped/sorted by category, then name, then unit price; category is searchable in the catalog but not shown in the quote/invoice line-item autofill dropdown. **Bulk edit** — select multiple materials to set their category, adjust price (%, flat, or set), or delete, all in one action. Bulk-add entries via **Import CSV** (columns: `name`, `category`, `description`, `unit_price`) — validates every row before writing anything and reports per-row errors (e.g. missing name, invalid price) without blocking the valid rows
 - **Service lines** — Service-type lines type-to-search the same business/residential service catalogue tickets use, filtered by the quote's client type; picking one autofills a starting price (flat-fee base price, or per-unit/hourly rate) into the line's qty/unit price, freely editable afterward
@@ -157,7 +158,7 @@
 - Runs on a configurable schedule (`BACKUP_INTERVAL_HOURS`, default daily) plus an on-demand **Backup Now** button (Settings → Backup)
 - Each backup is a single archive: a `pg_dump -Fc` database dump + a full copy of the uploads directory (ticket attachments, document library) + a manifest with timestamp/version/size
 - Old backups on the NAS are pruned automatically beyond `BACKUP_RETENTION_COUNT` (default 14)
-- **Restore** requires admin role and re-entering your password, shows the exact backup being restored (timestamp, size) before confirming, then briefly restarts the app while the database and uploads are replaced — this is destructive and cannot be undone
+- **Restore** requires admin role and re-entering your password, shows the exact backup being restored (timestamp, size) before confirming, then replaces the database and uploads and briefly restarts the app. A completed restore can't be undone, so run **Backup Now** first; a restore that fails changes nothing
 - `upgrade.sh` runs a best-effort backup automatically before every upgrade
 
 ### Security

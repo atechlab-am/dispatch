@@ -18,12 +18,12 @@ TRUSTED_PROXY_COUNT: int = max(0, int(os.environ.get("TRUSTED_PROXY_COUNT", "0")
 _cors_raw: str = os.environ.get("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173")
 ALLOWED_ORIGINS: list[str] = [o.strip() for o in _cors_raw.split(",") if o.strip()]
 
-# SMTP — optional; if SMTP_HOST is unset, email sending is silently skipped
+# SMTP — optional; if SMTP_HOST is unset, ticket notifications are skipped and sending an invoice or quote is refused
 SMTP_HOST: str = os.environ.get("SMTP_HOST", "")
 SMTP_PORT: int = int(os.environ.get("SMTP_PORT", "587"))
 SMTP_USER: str = os.environ.get("SMTP_USER", "")
 SMTP_PASSWORD: str = os.environ.get("SMTP_PASSWORD", "")
-SMTP_FROM: str = os.environ.get("SMTP_FROM", "dispatch@example.com")
+SMTP_FROM: str = os.environ.get("SMTP_FROM") or "dispatch@example.com"   # compose passes an empty value when unset
 SMTP_TLS: bool = os.environ.get("SMTP_TLS", "true").lower() == "true"
 
 # File uploads — mounted volume in production

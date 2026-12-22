@@ -11,6 +11,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
 from .. import config
+from ..billing import ticket_subtotals, ticket_total
 from ..database import get_db
 from .. import csvutil
 from ..ids import next_id
@@ -100,14 +101,6 @@ def _client_sla_tier(db: Session, client_id: Optional[int]) -> Optional[str]:
     return c.sla_tier.value if hasattr(c.sla_tier, "value") else c.sla_tier
 
 
-TRAVEL_FEES = {
-    "travel_none": 0,
-    "travel_15": 40,
-    "travel_30": 60,
-    "travel_30p": 80,
-}
-
-
 def _make_ticket_id(db: Session) -> str:
     return next_id(db, Ticket, "TKT")
 
@@ -152,16 +145,7 @@ def _apply_materials_used(ticket: Ticket, items: list, db: Session):
 
 
 def _ticket_total(ticket: Ticket) -> float:
-    TRAVEL = {"travel_none": 0, "travel_15": 40, "travel_30": 60, "travel_30p": 80}
-    svc = sum(
-        (sl.base + (sl.per_unit * sl.extra_qty) if sl.type == "flat" else
-         sl.rate * sl.qty if sl.type == "per_unit" else 0)
-        for sl in ticket.service_lines
-    )
-    hrs = sum((hl.hours * hl.rate) for hl in ticket.hour_logs)
-    mat = sum((tm.unit_price * tm.qty) for tm in ticket.materials_used)
-    travel = TRAVEL.get(ticket.travel_fee.value if hasattr(ticket.travel_fee, "value") else ticket.travel_fee, 0)
-    return round(svc + hrs + mat + travel, 2)
+    return float(ticket_total(ticket))
 
 
 @router.get("/export")
@@ -206,15 +190,7 @@ def export_tickets(
         "Created At", "Updated At",
     ])
     for t in tickets:
-        svc = sum(
-            (sl.base + (sl.per_unit * sl.extra_qty) if sl.type == "flat" else
-             sl.rate * sl.qty if sl.type == "per_unit" else 0)
-            for sl in t.service_lines
-        )
-        hrs = sum(hl.hours * hl.rate for hl in t.hour_logs)
-        mat = sum(tm.unit_price * tm.qty for tm in t.materials_used)
-        travel_fee_key = t.travel_fee.value if hasattr(t.travel_fee, "value") else t.travel_fee
-        travel = {"travel_none": 0, "travel_15": 40, "travel_30": 60, "travel_30p": 80}.get(travel_fee_key, 0)
+        sums = ticket_subtotals(t)
         writer.writerow([
             t.id,
             t.ticket_type.value if hasattr(t.ticket_type, "value") else t.ticket_type,
@@ -225,11 +201,11 @@ def export_tickets(
             t.client_email,
             t.client_phone,
             t.title,
-            travel,
-            round(svc, 2),
-            round(hrs, 2),
-            round(mat, 2),
-            round(svc + hrs + mat + travel, 2),
+            sums["travel"],
+            sums["service"],
+            sums["labour"],
+            sums["material"],
+            sums["total"],
             t.sla_response_due.isoformat() if t.sla_response_due else "",
             t.sla_resolution_due.isoformat() if t.sla_resolution_due else "",
             t.created_at.isoformat() if t.created_at else "",

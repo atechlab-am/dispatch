@@ -165,7 +165,8 @@ def test_fire_due_recurring_invoices_auto_send_sends_and_marks_sent(client, admi
     assert inv["status"] == "Sent"
 
 
-def test_send_invoice_endpoint_still_works_after_refactor(client, admin_headers):
+def test_send_invoice_endpoint_still_works_after_refactor(client, admin_headers, monkeypatch):
+    monkeypatch.setattr(mail, "_send", lambda to, subject, html: None)
     r = client.post("/api/invoices", json={
         "client_name": "Refactor Check", "client_email": "refactor@example.com", "client_address": "",
         "status": "Draft", "issue_date": "2026-07-01", "due_date": "2026-07-31", "notes": "", "tax_rate": 0,
