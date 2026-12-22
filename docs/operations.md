@@ -56,7 +56,11 @@ minutes, so a restart doesn't delay them; a failure is retried after 30 minutes)
 
 A backup that was interrupted (crash, restart) is marked failed at the next startup, and "Backup now"
 while another backup is running is refused. After a restore the whole server restarts (all workers),
-so expect a short outage and a fresh login.
+so expect a short outage and a fresh login. A backup from an older version is upgraded during that
+restart. A restore needs free space on the uploads volume for a second copy of the uploads, plus the
+database as plain SQL. If a restore fails, nothing is changed; the reason is shown and logged. If the
+container is killed part-way, look in `/app/uploads/.restore-*/replaced` for the previous files before
+removing that folder.
 
 ## Logs
 

@@ -148,13 +148,14 @@ class RestoreIn(BaseModel):
 def restore_from_backup(
     request: Request,
     body: RestoreIn,
+    db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
     """Destructive: overwrites the live database and uploads directory with
     the named backup's contents, then exits the process so Docker's
     `restart: unless-stopped` brings the backend back up cleanly against the
-    restored data. The app is briefly unavailable while this happens — no
-    request can safely keep being served through a mid-flight DB replacement."""
+    restored data. The app is briefly unavailable while this happens. If the
+    restore fails, the database and files are left as they were."""
     _require_enabled()
     if not verify_password(body.password, current_user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password")
@@ -162,6 +163,20 @@ def restore_from_backup(
     if not backup_module.is_valid_backup_filename(body.filename):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid backup filename")
 
-    backup_module.restore_backup(body.filename)
+    # Authenticating this request read the users table, and that session keeps its lock on the table until
+    # the request ends. The restore has to drop the table, so it would wait for us forever.
+    db.close()
+
+    with job_lock("backup") as got:   # not while a backup (or another restore) is running
+        if not got:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A backup or restore is already running. Try again when it finishes.")
+        try:
+            backup_module.restore_backup(body.filename)
+        except backup_module.RestoreError as e:
+            logger.exception("Restore of %s failed", body.filename)
+            raise HTTPException(status_code=500, detail=f"Restore failed: {e}")
+        except Exception:
+            logger.exception("Restore of %s failed", body.filename)
+            raise HTTPException(status_code=500, detail="Restore failed and nothing was changed. The reason is in the backend log.")
 
     threading.Timer(1.0, _restart_server).start()
