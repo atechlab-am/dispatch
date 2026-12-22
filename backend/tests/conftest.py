@@ -84,9 +84,12 @@ def _reset_rate_limits():
     log in / hit limited routes would be rationed by earlier tests. Rate limiting itself is covered in
     test_rate_limiting.py, which re-enables its own limits."""
     from app.ratelimit import limiter
+    from app.apikeys import reset_rate_limits as reset_api_key_limits
     limiter.reset()
+    reset_api_key_limits()
     yield
-    limiter.reset()  # also after: session-scoped fixtures (admin login) run before the next test's reset
+    limiter.reset()
+    reset_api_key_limits()  # also after: session-scoped fixtures (admin login) run before the next test's reset
 
 
 @pytest.fixture(scope="session")

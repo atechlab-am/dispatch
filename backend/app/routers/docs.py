@@ -22,6 +22,7 @@ PAGES = {
     "getting-started": ("Getting Started", "getting-started.md"),
     "features": ("Features", "features.md"),
     "operations": ("Operations", "operations.md"),
+    "api": ("API & API Keys", "api.md"),
 }
 
 

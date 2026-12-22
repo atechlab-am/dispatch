@@ -9,6 +9,7 @@ limiter's storage before/around each login — safe here since this file
 doesn't test the rate limit itself (that's covered elsewhere), it just can't
 afford to be rationed by it.
 """
+import base64
 import time
 
 import pyotp
@@ -89,7 +90,11 @@ def test_setup_returns_secret_and_qr(client, unenrolled_user):
     assert r.status_code == 200
     data = r.json()
     assert len(data["secret"]) >= 16
-    assert data["qr_code"].startswith("data:image/png;base64,")
+    prefix = "data:image/svg+xml;base64,"
+    assert data["qr_code"].startswith(prefix)
+    svg = base64.b64decode(data["qr_code"][len(prefix):]).decode()
+    assert "<svg" in svg and 'fill="white"' in svg   # its own background, so it scans on a dark page
+    assert data["secret"] not in svg
 
 
 def test_enable_rejects_wrong_code(client, unenrolled_user):

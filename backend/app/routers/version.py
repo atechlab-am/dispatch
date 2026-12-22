@@ -156,6 +156,7 @@ class FeatureConfigOut(BaseModel):
     sla_escalation: bool
     sla_tiers: bool
     two_factor_auth: bool
+    api_keys: bool
     materials: bool
     backups: bool
     leads: bool
@@ -192,6 +193,7 @@ def get_feature_config(_: User = Depends(get_current_user)):
         sla_escalation=config.FEATURE_SLA_ESCALATION,
         sla_tiers=config.FEATURE_SLA_TIERS,
         two_factor_auth=config.FEATURE_2FA,
+        api_keys=config.FEATURE_API_KEYS,
         materials=config.FEATURE_MATERIALS,
         backups=config.FEATURE_BACKUPS,
         leads=config.FEATURE_LEADS,

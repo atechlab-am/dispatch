@@ -11,7 +11,7 @@ def test_list_docs_shape(client, admin_headers):
     assert r.status_code == 200
     data = r.json()
     slugs = {p["slug"] for p in data}
-    assert slugs == {"getting-started", "features", "operations"}
+    assert slugs == {"getting-started", "features", "operations", "api"}
 
 
 def test_get_doc_requires_auth(client):

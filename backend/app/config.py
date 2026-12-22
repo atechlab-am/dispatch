@@ -98,6 +98,18 @@ FEATURE_LEADS: bool = os.environ.get("FEATURE_LEADS", "true").lower() == "true"
 # behavior for every existing deployment on upgrade.
 FEATURE_2FA: bool = os.environ.get("FEATURE_2FA", "false").lower() == "true"
 
+# API keys (Settings > API Keys) — personal keys for scripts and AI agents, sent as
+# "Authorization: Bearer dsp_...". Also defaults to DISABLED: it adds a new way to authenticate,
+# so an existing deployment must opt in. Turning it off makes every existing key stop working
+# (they are kept, and work again if it is turned back on).
+FEATURE_API_KEYS: bool = os.environ.get("FEATURE_API_KEYS", "false").lower() == "true"
+# Longest lifetime a key can be given, in days (every key must expire).
+API_KEY_MAX_DAYS: int = max(1, int(os.environ.get("API_KEY_MAX_DAYS", "365") or "365"))
+# Active (unrevoked, unexpired) keys one user may hold.
+API_KEY_MAX_PER_USER: int = max(1, int(os.environ.get("API_KEY_MAX_PER_USER", "10") or "10"))
+# Requests per key (limits syntax, e.g. "300/minute"). Counted per backend worker process.
+API_KEY_RATE_LIMIT: str = os.environ.get("API_KEY_RATE_LIMIT", "300/minute").strip() or "300/minute"
+
 # Key that encrypts stored TOTP secrets. Optional: when unset it is derived from SECRET_KEY, as before, so
 # rotating SECRET_KEY would force every user to re-enroll. Set it to keep that independent. To rotate it, put
 # the current value in TOTP_ENCRYPTION_KEY_OLD (comma-separated for several) and the new one in

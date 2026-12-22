@@ -9,6 +9,7 @@ import {
 } from "./api/materials.js";
 import { listBackupRuns, triggerBackup, listAvailableBackups, restoreBackup } from "./api/backups.js";
 import { me, setup2fa, enable2fa, disable2fa } from "./api/auth.js";
+import { listApiKeys, createApiKey, revokeApiKey } from "./api/apiKeys.js";
 
 const brand = {
   blue: "var(--dispatch-primary)",
@@ -1229,7 +1230,7 @@ function SecurityTab({ showToast }) {
         <div style={{ fontSize: 13, color: brand.muted, marginBottom: 16 }}>
           Use an authenticator app (Google Authenticator, Authy, 1Password, etc.) to scan the code below, or enter the secret manually.
         </div>
-        <img src={setupData.qr_code} alt="2FA QR code" style={{ display: "block", marginBottom: 12, border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-md)" }} />
+        <img src={setupData.qr_code} alt="2FA QR code" width={220} height={220} style={{ display: "block", marginBottom: 12, border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-md)" }} />
         <div style={{ fontSize: 12, color: brand.muted, marginBottom: 20 }}>
           Secret: <code style={{ background: brand.bg, padding: "2px 6px", borderRadius: "var(--dispatch-radius-sm)" }}>{setupData.secret}</code>
         </div>
@@ -1256,6 +1257,181 @@ function SecurityTab({ showToast }) {
 }
 
 // ─── Settings page shell ──────────────────────────────────────────────────────
+// ─── API Keys tab ──────────────────────────────────────────────────────────────
+const API_KEY_SCOPES = [
+  { id: "read",  label: "Read",  help: "Look only: GET requests. Best for AI agents and reporting scripts." },
+  { id: "write", label: "Write", help: "Create and update (tickets, comments, time…), but never delete." },
+  { id: "full",  label: "Full",  help: "Everything your account can do, including deletes." },
+];
+const API_KEY_EXPIRY = [30, 90, 180, 365];
+const fmtDate = (v) => (v ? new Date(v).toLocaleDateString() : "—");
+const fmtDateTime = (v) => (v ? new Date(v).toLocaleString() : "Never");
+
+function ApiKeysTab({ isAdmin, showToast }) {
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showAll, setShowAll] = useState(false);
+  const [form, setForm] = useState(null); // null | { name, scope, expires_in_days, allowed_ips }
+  const [created, setCreated] = useState(null); // the new key, shown once
+  const [saving, setSaving] = useState(false);
+
+  const load = (all = showAll) => {
+    setLoading(true);
+    listApiKeys(all)
+      .then(setItems)
+      .catch(() => showToast("Failed to load API keys.", "err"))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => { load(); }, [showAll]);
+
+  const handleCreate = async () => {
+    setSaving(true);
+    try {
+      const ips = form.allowed_ips.split(",").map(x => x.trim()).filter(Boolean);
+      const k = await createApiKey({
+        name: form.name.trim(),
+        scope: form.scope,
+        expires_in_days: Number(form.expires_in_days),
+        allowed_ips: ips.length ? ips : null,
+      });
+      setCreated(k);
+      setForm(null);
+      load();
+    } catch (err) {
+      showToast(err?.response?.data?.detail || "Could not create the key.", "err");
+    } finally { setSaving(false); }
+  };
+
+  const handleRevoke = async (k) => {
+    if (!window.confirm(`Revoke the key "${k.name}"? Anything using it stops working immediately.`)) return;
+    try {
+      await revokeApiKey(k.id);
+      showToast("Key revoked.", "ok");
+      load();
+    } catch { showToast("Revoke failed.", "err"); }
+  };
+
+  const copyKey = () => {
+    navigator.clipboard?.writeText(created.key)
+      .then(() => showToast("Copied.", "ok"))
+      .catch(() => showToast("Copy failed — select the key and copy it by hand.", "err"));
+  };
+
+  if (created) {
+    return (
+      <div style={{ maxWidth: 620 }}>
+        <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 10 }}>Copy Your New API Key</div>
+        <div style={{ fontSize: 13, color: brand.danger, fontWeight: 600, marginBottom: 12 }}>
+          This is the only time the key is shown. Store it somewhere safe (a password manager or a secrets file with restricted permissions).
+        </div>
+        <div data-testid="new-api-key" style={{ fontFamily: "monospace", fontSize: 13, padding: "10px 12px", background: brand.bg, border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-md)", wordBreak: "break-all", userSelect: "all", marginBottom: 12 }}>
+          {created.key}
+        </div>
+        <div style={{ fontSize: 12, color: brand.muted, marginBottom: 16 }}>
+          Send it as a header: <code>Authorization: Bearer {created.prefix}…</code>. Scope: <strong>{created.scope}</strong>, expires {fmtDate(created.expires_at)}.
+        </div>
+        <div style={{ display: "flex", gap: 10 }}>
+          <Btn onClick={copyKey}>Copy</Btn>
+          <Btn variant="ghost" onClick={() => setCreated(null)}>Done</Btn>
+        </div>
+      </div>
+    );
+  }
+
+  if (form) {
+    return (
+      <div style={{ maxWidth: 560 }}>
+        <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 16 }}>New API Key</div>
+        <div style={{ marginBottom: 14 }}>
+          <FieldLabel>Name</FieldLabel>
+          <input style={inp} value={form.name} maxLength={100} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} placeholder="e.g. nightly report script, Claude agent" />
+        </div>
+        <div style={{ marginBottom: 14 }}>
+          <FieldLabel>Scope</FieldLabel>
+          {API_KEY_SCOPES.map(sc => (
+            <label key={sc.id} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, marginBottom: 6, cursor: "pointer" }}>
+              <input type="radio" name="api-key-scope" value={sc.id} checked={form.scope === sc.id} onChange={() => setForm(p => ({ ...p, scope: sc.id }))} />
+              <span><strong>{sc.label}</strong> — <span style={{ color: brand.muted }}>{sc.help}</span></span>
+            </label>
+          ))}
+        </div>
+        <div style={{ marginBottom: 14 }}>
+          <FieldLabel>Expires after</FieldLabel>
+          <select style={inp} aria-label="Expires after" value={form.expires_in_days} onChange={e => setForm(p => ({ ...p, expires_in_days: e.target.value }))}>
+            {API_KEY_EXPIRY.map(d => <option key={d} value={d}>{d} days</option>)}
+          </select>
+        </div>
+        <div style={{ marginBottom: 20 }}>
+          <FieldLabel>Allowed IP addresses (optional)</FieldLabel>
+          <input style={inp} value={form.allowed_ips} onChange={e => setForm(p => ({ ...p, allowed_ips: e.target.value }))} placeholder="e.g. 10.10.0.21, 10.10.0.0/24 — leave empty for any address" />
+        </div>
+        <div style={{ display: "flex", gap: 10 }}>
+          <Btn onClick={handleCreate} disabled={saving || !form.name.trim()}>{saving ? "Creating…" : "Create Key"}</Btn>
+          <Btn variant="ghost" onClick={() => setForm(null)}>Cancel</Btn>
+        </div>
+      </div>
+    );
+  }
+
+  const headers = ["Name", ...(showAll ? ["Owner"] : []), "Key", "Scope", "Expires", "Last used", "Status", ""];
+  const cell = { padding: "12px 14px", borderBottom: `1px solid ${brand.border}`, fontSize: 13 };
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, marginBottom: 18, flexWrap: "wrap" }}>
+        <div style={{ fontSize: 13, color: brand.muted, maxWidth: 560 }}>
+          Personal keys for scripts and AI agents. A key acts as you, limited by its scope. It can't change passwords, 2FA, user accounts, backups or other keys.
+          Endpoint list: <code>/api/openapi.json</code>.
+        </div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          {isAdmin && (
+            <label style={{ fontSize: 12, color: brand.muted, display: "flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+              <input type="checkbox" checked={showAll} onChange={e => setShowAll(e.target.checked)} /> All users
+            </label>
+          )}
+          <Btn variant="accent" small onClick={() => setForm({ name: "", scope: "read", expires_in_days: 90, allowed_ips: "" })}>+ New Key</Btn>
+        </div>
+      </div>
+      {loading ? (
+        <div style={{ color: brand.muted, padding: "40px 0", textAlign: "center" }}>Loading…</div>
+      ) : items.length === 0 ? (
+        <div style={{ color: brand.muted, padding: "40px 0", textAlign: "center" }}>No API keys yet.</div>
+      ) : (
+        <div style={{ border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-lg)", overflow: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <thead>
+              <tr style={{ background: brand.bg }}>
+                {headers.map(h => (
+                  <th key={h} style={{ padding: "10px 14px", textAlign: "left", fontSize: 11, fontWeight: 700, color: brand.muted, textTransform: "uppercase", letterSpacing: "0.5px", borderBottom: `1px solid ${brand.border}` }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {items.map(k => (
+                <tr key={k.id} style={{ opacity: k.status === "active" ? 1 : 0.55 }}>
+                  <td style={{ ...cell, fontWeight: 600 }}>
+                    {k.name}
+                    {k.allowed_ips.length > 0 && <div style={{ fontSize: 11, color: brand.muted, fontWeight: 400 }}>IPs: {k.allowed_ips.join(", ")}</div>}
+                  </td>
+                  {showAll && <td style={cell}>{k.user_name}</td>}
+                  <td style={{ ...cell, fontFamily: "monospace" }}>{k.prefix}…</td>
+                  <td style={cell}>{k.scope}</td>
+                  <td style={cell}>{fmtDate(k.expires_at)}</td>
+                  <td style={cell}>{fmtDateTime(k.last_used_at)}{k.last_used_ip ? <div style={{ fontSize: 11, color: brand.muted }}>{k.last_used_ip}</div> : null}</td>
+                  <td style={{ ...cell, fontWeight: 600, color: k.status === "active" ? brand.success : brand.muted }}>{k.status}</td>
+                  <td style={{ ...cell, whiteSpace: "nowrap", textAlign: "right" }}>
+                    {k.status === "active" && <Btn small variant="danger" onClick={() => handleRevoke(k)}>Revoke</Btn>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function SettingsPage({ user, showToast, features }) {
   const isAdmin = user?.role === "admin";
   const [tab, setTab] = useState(isAdmin ? "users" : "password");
@@ -1263,11 +1439,14 @@ export default function SettingsPage({ user, showToast, features }) {
   const show2fa = features?.two_factor_auth !== false;
   const showMaterials = isAdmin && features?.materials !== false;
   const showBackup = isAdmin && features?.backups !== false;
+  // Off by default on the server (FEATURE_API_KEYS), so only show it when explicitly enabled.
+  const showApiKeys = features?.api_keys === true;
 
   const tabs = [
     ...(isAdmin ? [{ id: "users", label: "Users" }] : []),
     { id: "password", label: "Change Password" },
     ...(show2fa ? [{ id: "security", label: "Security" }] : []),
+    ...(showApiKeys ? [{ id: "apikeys", label: "API Keys" }] : []),
     ...(showCanned ? [{ id: "canned", label: "Canned Responses" }] : []),
     ...(showMaterials ? [{ id: "materials", label: "Materials" }] : []),
     ...(showBackup ? [{ id: "backup", label: "Backup" }] : []),
@@ -1297,6 +1476,9 @@ export default function SettingsPage({ user, showToast, features }) {
       )}
       {tab === "security" && show2fa && (
         <SecurityTab showToast={showToast} />
+      )}
+      {tab === "apikeys" && showApiKeys && (
+        <ApiKeysTab isAdmin={isAdmin} showToast={showToast} />
       )}
       {tab === "canned" && showCanned && (
         <CannedResponsesTab showToast={showToast} />

@@ -228,7 +228,7 @@ def _require_2fa_enabled():
 
 class TwoFASetupOut(BaseModel):
     secret: str
-    qr_code: str  # data: URI PNG
+    qr_code: str  # data: URI SVG
 
 
 @router.post("/2fa/setup", response_model=TwoFASetupOut)
