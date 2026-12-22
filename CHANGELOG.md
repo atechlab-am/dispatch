@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Security
+- Inbound-email replies from an address other than the ticket's client email are now stored as internal (staff-only) comments instead of client-visible ones, and replies per ticket are capped at 20 per hour regardless of sender. The URL-path secret is unchanged.
+- Portal login now runs a dummy bcrypt check for unknown emails (no timing-based account enumeration) and matches the email case-insensitively. Per-account lockout is still open.
+
+## [1.75.1] — 2026-12-22
+
 ### Fixed — restoring a backup
 - **Restore never worked against PostgreSQL 16.** The request kept its own lock on the users table, so the restore
   waited for it forever and every other request queued up behind it. Past that, the image's PostgreSQL 17 tools send
@@ -28,10 +34,6 @@
 - Mail connections time out after 15 seconds. **The mail server's TLS certificate is now verified**: a server with a
   self-signed certificate will be refused.
 - An empty `SMTP_FROM` no longer overrides the default sender.
-
-### Security
-- Inbound-email replies from an address other than the ticket's client email are now stored as internal (staff-only) comments instead of client-visible ones, and replies per ticket are capped at 20 per hour regardless of sender. The URL-path secret is unchanged.
-- Portal login now runs a dummy bcrypt check for unknown emails (no timing-based account enumeration) and matches the email case-insensitively. Per-account lockout is still open.
 
 ## [1.75.0] — 2026-12-09
 
