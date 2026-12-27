@@ -292,14 +292,15 @@ def test_client_statement(client, admin_headers):
         "phone": "", "address": "", "client_type": "business", "company": "", "notes": ""}, headers=admin_headers)
     cid = r.json()["id"]
     # create invoices for that client
-    client.post("/api/invoices", json={**INVOICE_BASE, "client_id": cid, "tax_rate": 0}, headers=admin_headers)
+    client.post("/api/invoices", json={**INVOICE_BASE, "client_id": cid, "tax_rate": 0, "status": "Sent"}, headers=admin_headers)
+    client.post("/api/invoices", json={**INVOICE_BASE, "client_id": cid, "tax_rate": 0}, headers=admin_headers)   # Draft
     client.post("/api/invoices", json={**INVOICE_BASE, "client_id": cid, "tax_rate": 0, "status": "Void"}, headers=admin_headers)
     r = client.get(f"/api/clients/{cid}/statement", headers=admin_headers)
     assert r.status_code == 200
     data = r.json()
     assert data["client"]["id"] == cid
-    # void invoice excluded
-    assert all(inv["status"] != "Void" for inv in data["invoices"])
+    # void and draft invoices excluded
+    assert [inv["status"] for inv in data["invoices"]] == ["Sent"]
     assert data["total_billed"] > 0
     assert "outstanding" in data
 

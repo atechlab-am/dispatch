@@ -90,6 +90,10 @@ function DateFilter({ filters, setFilters, csvHref, csvFilename }) {
 
 // ─── Revenue tab ─────────────────────────────────────────────────────────────
 
+const LoadFailed = () => (
+  <div role="alert" style={{ color: brand.danger, padding: "40px 0", textAlign: "center" }}>The report could not be loaded. Reload the page to try again.</div>
+);
+
 function RevenueTab() {
   const [filters, setFilters] = useState({ date_from: "", date_to: "" });
   const [data, setData] = useState(null);
@@ -101,6 +105,7 @@ function RevenueTab() {
     setLoading(true);
     getRevenueReport(params)
       .then(setData)
+      .catch(() => setData(null))
       .finally(() => setLoading(false));
   }, [filters.date_from, filters.date_to]);
 
@@ -109,6 +114,7 @@ function RevenueTab() {
       <DateFilter filters={filters} setFilters={setFilters} csvHref={revenueCsvUrl(params)} csvFilename="revenue-report.csv" />
 
       {loading && <div style={{ color: brand.muted, padding: "40px 0", textAlign: "center" }}>Loading…</div>}
+      {!loading && !data && <LoadFailed />}
 
       {!loading && data && (
         <>
@@ -197,6 +203,7 @@ function TechnicianTab() {
     setLoading(true);
     getTechnicianReport(params)
       .then(setData)
+      .catch(() => setData(null))
       .finally(() => setLoading(false));
   }, [filters.date_from, filters.date_to]);
 
@@ -205,6 +212,7 @@ function TechnicianTab() {
       <DateFilter filters={filters} setFilters={setFilters} csvHref={technicianCsvUrl(params)} csvFilename="technician-report.csv" />
 
       {loading && <div style={{ color: brand.muted, padding: "40px 0", textAlign: "center" }}>Loading…</div>}
+      {!loading && !data && <LoadFailed />}
 
       {!loading && data && (
         data.rows.length === 0
@@ -263,6 +271,7 @@ function SLATab() {
     setLoading(true);
     getSLAReport(params)
       .then(setData)
+      .catch(() => setData(null))
       .finally(() => setLoading(false));
   }, [filters.date_from, filters.date_to]);
 
@@ -273,6 +282,7 @@ function SLATab() {
       <DateFilter filters={filters} setFilters={setFilters} csvHref={slaCsvUrl(params)} csvFilename="sla-report.csv" />
 
       {loading && <div style={{ color: brand.muted, padding: "40px 0", textAlign: "center" }}>Loading…</div>}
+      {!loading && !data && <LoadFailed />}
 
       {!loading && data && (
         data.rows.every(row => row.total === 0)
@@ -336,6 +346,7 @@ function ARAgingTab() {
     setLoading(true);
     getARAgingReport(params)
       .then(setData)
+      .catch(() => setData(null))
       .finally(() => setLoading(false));
   }, [asOf]);
 
@@ -354,6 +365,7 @@ function ARAgingTab() {
       </div>
 
       {loading && <div style={{ color: brand.muted, padding: "40px 0", textAlign: "center" }}>Loading…</div>}
+      {!loading && !data && <LoadFailed />}
 
       {!loading && data && (
         <>
@@ -447,6 +459,7 @@ function QuoteConversionTab() {
     setLoading(true);
     getQuoteConversionReport(params)
       .then(setData)
+      .catch(() => setData(null))
       .finally(() => setLoading(false));
   }, [filters.date_from, filters.date_to]);
 
@@ -455,6 +468,7 @@ function QuoteConversionTab() {
       <DateFilter filters={filters} setFilters={setFilters} csvHref={quoteConversionCsvUrl(params)} csvFilename="quote-conversion-report.csv" />
 
       {loading && <div style={{ color: brand.muted, padding: "40px 0", textAlign: "center" }}>Loading…</div>}
+      {!loading && !data && <LoadFailed />}
 
       {!loading && data && (
         <>

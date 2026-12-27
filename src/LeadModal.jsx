@@ -169,8 +169,14 @@ export default function LeadModal({ lead, existingLeads, showToast, onClose, onS
     finally { setAddingNote(false); }
   }
 
+  // Escape and the × ask before throwing away edits; a click next to the window does nothing.
+  const opened = useRef(JSON.stringify([form, stage, lostReason]));
+  function handleClose() {
+    const edited = JSON.stringify([form, stage, lostReason]) !== opened.current || noteBody.trim();
+    if (!edited || window.confirm("Close without saving your changes?")) onClose();
+  }
   function handleEscape(e) {
-    if (e.key === "Escape") onClose();
+    if (e.key === "Escape") handleClose();
   }
 
   const canConvert = !isNew && stage === "won" && !lead.converted_client_id;
@@ -178,15 +184,14 @@ export default function LeadModal({ lead, existingLeads, showToast, onClose, onS
   return (
     <div
       onKeyDown={handleEscape}
-      onClick={onClose}
       style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)", zIndex: 1000, display: "flex", alignItems: "flex-start", justifyContent: "center", overflowY: "auto", padding: "40px 16px" }}
     >
-      <div onClick={e => e.stopPropagation()} style={{ background: "#fff", borderRadius: "var(--dispatch-radius-lg)", width: "100%", maxWidth: 920, boxShadow: "0 8px 32px rgba(0,0,0,0.18)", marginBottom: 40, display: "flex", overflow: "hidden" }}>
+      <div style={{ background: "#fff", borderRadius: "var(--dispatch-radius-lg)", width: "100%", maxWidth: 920, boxShadow: "0 8px 32px rgba(0,0,0,0.18)", marginBottom: 40, display: "flex", overflow: "hidden" }}>
         {/* Left pane — form */}
         <form onSubmit={handleSubmit} style={{ flex: "0 0 60%", padding: 28, borderRight: `1px solid ${brand.border}`, maxHeight: "90vh", overflowY: "auto" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
             <div style={{ fontWeight: 800, fontSize: 20, color: brand.text }}>{isNew ? "New Lead" : lead.business_name}</div>
-            <button type="button" onClick={onClose} style={{ background: "none", border: "none", fontSize: 22, cursor: "pointer", color: brand.muted }}>×</button>
+            <button type="button" onClick={handleClose} style={{ background: "none", border: "none", fontSize: 22, cursor: "pointer", color: brand.muted }}>×</button>
           </div>
 
           {duplicates.length > 0 && (
@@ -308,7 +313,7 @@ export default function LeadModal({ lead, existingLeads, showToast, onClose, onS
                   Converted to Client #{lead.converted_client_id}
                 </span>
               )}
-              <Btn type="button" variant="ghost" small onClick={onClose}>Cancel</Btn>
+              <Btn type="button" variant="ghost" small onClick={handleClose}>Cancel</Btn>
               <Btn type="submit" variant="primary" small disabled={saving}>{saving ? "Saving…" : "Save"}</Btn>
             </div>
           </div>

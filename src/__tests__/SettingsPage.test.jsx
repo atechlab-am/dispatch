@@ -71,7 +71,7 @@ vi.mock("../api/apiKeys.js", () => ({
   revokeApiKey: vi.fn(),
 }));
 
-import { listUsers, createUser, changeOwnPassword } from "../api/users.js";
+import { listUsers, createUser, updateUser, changeOwnPassword } from "../api/users.js";
 import { listApiKeys, createApiKey, revokeApiKey } from "../api/apiKeys.js";
 import { me, setup2fa, enable2fa, disable2fa } from "../api/auth.js";
 import { listBackupRuns, triggerBackup, listAvailableBackups, restoreBackup } from "../api/backups.js";
@@ -436,7 +436,7 @@ describe("SettingsPage — Backup tab", () => {
     fireEvent.click(confirmBtn);
 
     await waitFor(() => expect(restoreBackup).toHaveBeenCalledWith("dispatch-backup-20260701-000000.tar.gz", "adminpass"));
-    expect(showToast).toHaveBeenCalledWith("Restoring — the app will be briefly unavailable and reload shortly.", "ok");
+    expect(showToast).toHaveBeenCalledWith("Backup restored. The app restarts and this page reloads by itself.", "ok");
   });
 });
 
@@ -639,4 +639,18 @@ describe("SettingsPage — API Keys tab", () => {
     await waitFor(() => expect(listApiKeys).toHaveBeenCalledWith(true));
     expect(await screen.findByText("Owner")).toBeInTheDocument();
   });
+});
+
+test("a deactivated account can be activated again", async () => {
+  listUsers.mockResolvedValue([
+    { id: 1, name: "Ada Admin", email: "ada@example.com", role: "admin", active: true },
+    { id: 2, name: "Tom Tech", email: "tom@example.com", role: "technician", active: false },
+  ]);
+  updateUser.mockResolvedValue({ id: 2, name: "Tom Tech", email: "tom@example.com", role: "technician", active: true });
+  render(<SettingsPage user={{ id: 1, name: "Ada Admin", role: "admin" }} showToast={() => {}} features={{}} />);
+
+  fireEvent.click(await screen.findByText("Activate"));
+
+  await waitFor(() => expect(updateUser).toHaveBeenCalledWith(2, expect.objectContaining({ active: true, name: "Tom Tech" })));
+  await waitFor(() => expect(screen.queryByText("Activate")).not.toBeInTheDocument());
 });

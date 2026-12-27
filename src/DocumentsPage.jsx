@@ -772,7 +772,7 @@ export default function DocumentsPage({ showToast, user }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
           {/* Special cross-cut: docs requiring signature/approval */}
           {(() => {
-            const sigDocs = visible.filter(d => d.requires_signature);
+            const sigDocs = visible.filter(d => d.requires_signature || d.category === "requires_signature");
             if (sigDocs.length === 0) return null;
             const key = "__requires_signature";
             const isOpen = !collapsed[key];

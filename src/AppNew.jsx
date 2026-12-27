@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { Routes, Route, useLocation, Navigate } from "react-router-dom";
 import { useBranding } from "./branding.jsx";
+import { exportTickets } from "./api/tickets.js";
 import DashboardPage from "./DashboardPage.jsx";
 import LeadsPage from "./LeadsPage.jsx";
 import ClientsPage, { ClientDetailPage } from "./ClientsPage.jsx";
@@ -313,7 +314,7 @@ export default function AppNew({
                   {user.name} · {user.role}
                 </div>
               )}
-              <button onClick={handleLogout} style={{ display: "flex", alignItems: "center", gap: 8, background: "none", border: "none", color: sidebarMuted, cursor: "pointer", fontSize: 12, fontFamily: "inherit", padding: 0, width: "100%", justifyContent: collapsed ? "center" : "flex-start" }}>
+              <button onClick={() => handleLogout({ ask: true })} style={{ display: "flex", alignItems: "center", gap: 8, background: "none", border: "none", color: sidebarMuted, cursor: "pointer", fontSize: 12, fontFamily: "inherit", padding: 0, width: "100%", justifyContent: collapsed ? "center" : "flex-start" }}>
                 <Icon d={ICONS.logout} size={14} />
                 {!collapsed && "Sign out"}
               </button>
@@ -365,7 +366,7 @@ export default function AppNew({
                 search={search} onSearch={setSearch}
                 statusFilter={statusFilter} onStatusFilter={(s) => { setStatus(s); setQuickFilter(null); }}
                 quickFilter={quickFilter} onClearQuickFilter={() => setQuickFilter(null)}
-                onExport={() => {}}
+                onExport={isAdmin ? (params) => exportTickets(params).catch(() => { showToast("The export failed.", "err"); return false; }) : undefined /* admins only, like on the server */}
                 users={users} assigneeFilter={assigneeFilter} onAssigneeFilter={setAssigneeFilter}
                 onStatusChange={handleBoardStatusChange}
               />

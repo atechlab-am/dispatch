@@ -6,7 +6,7 @@ import {
   listMyInvoices, getMyInvoice, portalInvoicePdfUrl, createCheckoutSession,
   getPortalBrandingPublic,
 } from "./api.js";
-import { setTokens, clearTokens, hasStoredSession, refreshAccessToken, registerLogoutHandler, openPdfWithAuth } from "./client.js";
+import { setTokens, clearTokens, hasStoredSession, refreshAccessToken, registerLogoutHandler, isSessionRefused, openPdfWithAuth } from "./client.js";
 import { isInvoicePayable } from "./helpers.js";
 
 // ─── Brand ───────────────────────────────────────────────────────────────────
@@ -1049,8 +1049,8 @@ function SlugPortal() {
     applyPortalFontColorVars(branding);
   }, [branding.text_color, branding.muted_color]);
 
-  const handleLogout = useCallback(() => {
-    portalLogout().catch(() => {});
+  const handleLogout = useCallback(async () => {
+    await portalLogout().catch(() => {}); // needs the tokens, so they are cleared after it
     clearTokens();
     setUser(null);
     setChangingPassword(false);
@@ -1073,7 +1073,7 @@ function SlugPortal() {
         setUser(me);
         setChecking(false);
       })
-      .catch(() => { clearTokens(); setChecking(false); });
+      .catch((e) => { if (isSessionRefused(e)) clearTokens(); setChecking(false); });
   }, [slug]);
 
   useEffect(() => {

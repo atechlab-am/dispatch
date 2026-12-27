@@ -20,7 +20,7 @@ export const exportTickets = async (params) => {
   const url = URL.createObjectURL(res.data);
   const a = document.createElement("a");
   const disposition = res.headers["content-disposition"] || "";
-  const match = disposition.match(/filename=([^;]+)/);
+  const match = disposition.match(/filename="?([^";]+)/);
   a.href = url;
   a.download = match ? match[1].trim() : "tickets_export.csv";
   a.click();

@@ -1,13 +1,14 @@
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models.models import User, UserRole, RefreshToken
-from ..schemas import LoginIn, TokenOut, LoginResultOut, Verify2FAIn, RefreshIn, UserOut
+from ..schemas import LoginIn, TokenOut, LoginResultOut, Verify2FAIn, LogoutIn, RefreshIn, UserOut
 from ..security import (
     verify_password, hash_password, create_access_token, create_refresh_token,
     hash_token, get_current_user,
@@ -116,7 +117,9 @@ def login(request: Request, body: LoginIn, db: Session = Depends(get_db)):
     A locked account answers exactly like an unknown email or a wrong password (401, same message, a
     bcrypt check still runs) so the response never reveals whether an account exists or is locked."""
     now = datetime.now(timezone.utc)
-    user = db.query(User).filter(User.email == body.email, User.active == True).first()
+    # Any case; an exact match wins if two old accounts differ only in case.
+    user = (db.query(User).filter(func.lower(User.email) == body.email.lower(), User.active == True)
+            .order_by((User.email == body.email).desc(), User.id).first())
     locked = False
     if user and user.login_locked_until is not None:
         until = user.login_locked_until
@@ -211,10 +214,14 @@ def me(current_user: User = Depends(get_current_user)):
 
 @router.post("/logout")
 def logout(
+    body: Optional[LogoutIn] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    db.query(RefreshToken).filter(RefreshToken.user_id == current_user.id).delete()
+    tokens = db.query(RefreshToken).filter(RefreshToken.user_id == current_user.id)
+    if body and body.refresh_token:   # this device only
+        tokens = tokens.filter(RefreshToken.token_hash == hash_token(body.refresh_token))
+    tokens.delete()
     db.commit()
     return {"ok": True}
 

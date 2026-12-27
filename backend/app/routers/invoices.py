@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -18,6 +18,8 @@ from ..security import get_current_user, require_admin
 from .. import email as mail
 from ..audit import write_audit
 from ..notifications import create_notification
+from ..schemas import Amount
+from ..sla import change_status
 from ..document_branding import get_document_branding, logo_html, render_template, TemplateRenderError
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
@@ -27,8 +29,8 @@ router = APIRouter(prefix="/invoices", tags=["invoices"])
 
 class InvoiceLineIn(BaseModel):
     description: str = Field("", max_length=500)
-    qty: float = 1
-    unit_price: float = 0
+    qty: Amount = 1
+    unit_price: Amount = 0
     amount: float = 0
 
 
@@ -131,6 +133,9 @@ def _make_invoice_id(db: Session) -> str:
     return next_id(db, Invoice, "INV")
 
 
+_MAX_TOTAL = Decimal("9999999999.99")   # what the columns hold
+
+
 def _line_amount(line) -> Decimal:
     """A line's amount is always qty x unit price, computed here. The client-supplied `amount` is
     ignored: totals used to be summed from it, so a tampered or stale value changed what was billed."""
@@ -140,6 +145,8 @@ def _line_amount(line) -> Decimal:
 def _compute_totals(lines: list[InvoiceLineIn], tax_rate: float):
     subtotal = sum((_line_amount(l) for l in lines), Decimal("0"))
     tax_amount = _money(subtotal * Decimal(str(tax_rate)))
+    if abs(subtotal + tax_amount) > _MAX_TOTAL:
+        raise HTTPException(status_code=422, detail="The total is too large")
     return float(subtotal), float(tax_amount), float(subtotal + tax_amount)
 
 
@@ -151,6 +158,20 @@ def _recompute_totals(inv: Invoice, db: Session) -> None:
     tax = _money(subtotal * Decimal(str(inv.tax_rate)))
     inv.subtotal, inv.tax_amount, inv.total = subtotal, tax, subtotal + tax
     inv.updated_at = datetime.now(timezone.utc)
+
+
+def issued():
+    """Filter: invoices that count as money owed or earned. A Draft doesn't, unless something was paid on it."""
+    return or_(Invoice.status.in_([InvoiceStatus.sent, InvoiceStatus.paid]),
+               and_(Invoice.status == InvoiceStatus.draft, Invoice.payments.any()))
+
+
+def _get_invoice_locked(db: Session, invoice_id: str) -> Invoice:
+    """Load an invoice and hold it until commit, so two payments or edits at the same moment see each other."""
+    inv = db.query(Invoice).filter(Invoice.id == invoice_id).with_for_update(of=Invoice).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    return inv
 
 
 def _billed_on(db: Session, ticket: Ticket, *, exclude: Optional[str] = None) -> Optional[str]:
@@ -195,12 +216,14 @@ def _sync_ticket_billing(inv: Invoice, db: Session, *, actor_id: Optional[int] =
     if inv.status == InvoiceStatus.paid:
         for t in inv.linked_tickets:
             if t.billing_status != "paid":
-                write_audit(db, ticket_id=t.id, actor_id=actor_id, actor_label=actor_label,
-                            action="status_changed", field="status",
-                            old_value=str(t.status.value if hasattr(t.status, "value") else t.status),
-                            new_value=str(TicketStatus.closed.value))
-            t.billing_status = "paid"
-            t.status = TicketStatus.closed
+                t.billing_status = "paid"
+                if t.status != TicketStatus.closed:
+                    write_audit(db, ticket_id=t.id, actor_id=actor_id, actor_label=actor_label,
+                                action="status_changed", field="status",
+                                old_value=str(t.status.value if hasattr(t.status, "value") else t.status),
+                                new_value=str(TicketStatus.closed.value))
+                    change_status(t, TicketStatus.closed)
+            # Already paid: leave it. A ticket reopened on purpose must not be closed by a later save.
     elif inv.status in (InvoiceStatus.draft, InvoiceStatus.sent):
         for t in inv.linked_tickets:
             if t.billing_status != "paid":
@@ -337,7 +360,8 @@ def create_invoice(
     subtotal, tax_amount, total = _compute_totals(body.lines, body.tax_rate)
     if body.status == InvoiceStatus.paid and total > 0:
         raise HTTPException(status_code=400, detail="An invoice becomes Paid by recording payments, not by creating it as Paid")
-    source_ticket = db.query(Ticket).filter(Ticket.id == body.ticket_id).first() if body.ticket_id else None
+    source_ticket = (db.query(Ticket).filter(Ticket.id == body.ticket_id).with_for_update(of=Ticket, key_share=True).first()
+                     if body.ticket_id else None)
     if source_ticket and source_ticket.billing_status in ("invoiced", "paid"):
         other = _billed_on(db, source_ticket)
         raise HTTPException(status_code=409, detail=f"Ticket {source_ticket.id} is already {source_ticket.billing_status}"
@@ -431,9 +455,7 @@ def update_invoice(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
-    if not inv:
-        raise HTTPException(status_code=404, detail="Invoice not found")
+    inv = _get_invoice_locked(db, invoice_id)
     _validate_refs(db, body.client_id, body.ticket_id)
     subtotal, tax_amount, total = _compute_totals(body.lines, body.tax_rate)
     _check_status_change(inv, body.status, _money(total))
@@ -477,25 +499,19 @@ def update_invoice(
 
 @router.delete("/{invoice_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_invoice(invoice_id: str, db: Session = Depends(get_db), _: User = Depends(require_admin)):
-    from ..models.models import invoice_tickets
-    inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
-    if not inv:
-        raise HTTPException(status_code=404, detail="Invoice not found")
+    inv = _get_invoice_locked(db, invoice_id)
 
     # Reset billing status on the tickets this invoice covered. Deleting the invoice
     # removes the join rows via CASCADE but would otherwise leave the tickets stuck
-    # showing "invoiced"/"paid" with no invoice behind them.
-    linked_ids = [t.id for t in inv.linked_tickets]
+    # showing "invoiced"/"paid" with no invoice behind them. Links to void invoices don't count:
+    # those bill nothing. For the same reason a void invoice says nothing about a "paid" ticket.
+    was_void = inv.status == InvoiceStatus.void
+    tickets = list(inv.linked_tickets)
     db.delete(inv)
-    db.flush()  # join rows are gone after flush, so "still linked elsewhere" is accurate
-    for tid in linked_ids:
-        still_linked = db.execute(
-            invoice_tickets.select().where(invoice_tickets.c.ticket_id == tid)
-        ).first()
-        if not still_linked:
-            ticket = db.query(Ticket).filter(Ticket.id == tid).first()
-            if ticket:
-                ticket.billing_status = "unbilled"
+    db.flush()
+    for ticket in tickets:
+        if not (was_void and ticket.billing_status == "paid") and not _billed_on(db, ticket):
+            ticket.billing_status = "unbilled"
     db.commit()
 
 
@@ -541,16 +557,16 @@ def attach_tickets(
     current_user: User = Depends(get_current_user),
 ):
     """Attach tickets to an invoice and import everything they charge for as invoice lines."""
-    inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
-    if not inv:
-        raise HTTPException(status_code=404, detail="Invoice not found")
+    inv = _get_invoice_locked(db, invoice_id)
     if inv.status == InvoiceStatus.void:
         raise HTTPException(status_code=400, detail="Tickets can't be added to a voided invoice")
 
     # A ticket that is already invoiced or paid (on any invoice) must not be billed
     # again. Validate up-front so the whole request is rejected atomically rather than
     # partially attaching. Tickets already on *this* invoice are a harmless no-op.
+    # The rows are locked, so another invoice can't take the same ticket in between.
     on_this_invoice = {t.id for t in inv.linked_tickets}
+    db.query(Ticket.id).filter(Ticket.id.in_(body.ticket_ids)).order_by(Ticket.id).with_for_update(key_share=True).all()
     already_billed = [
         tid for tid in body.ticket_ids
         if tid not in on_this_invoice
@@ -598,11 +614,16 @@ def detach_ticket(
     current_user: User = Depends(get_current_user),
 ):
     """Remove a ticket from an invoice, drop its imported lines, and recompute totals."""
-    inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
-    if not inv:
-        raise HTTPException(status_code=404, detail="Invoice not found")
+    inv = _get_invoice_locked(db, invoice_id)
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
     if ticket and ticket in inv.linked_tickets:
+        imported = db.query(InvoiceLine.id).filter(
+            InvoiceLine.invoice_id == inv.id, InvoiceLine.description.like(f"[{ticket_id}]%")).first()
+        if inv.ticket_id == ticket_id and not imported and inv.lines and inv.status != InvoiceStatus.void:
+            # Made from this ticket or from its quote: nothing marks which lines are the ticket's. Releasing the
+            # ticket while the lines stay would bill the work twice.
+            raise HTTPException(status_code=409, detail=f"This invoice was made from ticket {ticket_id}, so its lines still charge for it. "
+                                                        "Remove those lines first, or void the invoice")
         inv.linked_tickets.remove(ticket)
         if inv.ticket_id == ticket_id:
             inv.ticket_id = None   # it was created from this ticket, but no longer bills it
@@ -616,11 +637,7 @@ def detach_ticket(
         _recompute_totals(inv, db)
 
         # Only revert to unbilled if not on another invoice
-        from ..models.models import invoice_tickets
-        still_linked = db.execute(
-            invoice_tickets.select().where(invoice_tickets.c.ticket_id == ticket_id)
-        ).fetchall()
-        if not still_linked:
+        if not (inv.status == InvoiceStatus.void and ticket.billing_status == "paid") and not _billed_on(db, ticket):
             ticket.billing_status = "unbilled"
         _reconcile_payment_status(inv, db, actor_id=current_user.id, actor_label=current_user.name)
     db.commit()
@@ -650,7 +667,7 @@ def mark_tickets_paid(
             write_audit(db, ticket_id=t.id, actor_id=current_user.id, actor_label=current_user.name,
                         action="status_changed", field="status",
                         old_value=str(getattr(t.status, "value", t.status)), new_value=TicketStatus.closed.value)
-            t.status = TicketStatus.closed
+            change_status(t, TicketStatus.closed)
     db.commit()
 
 
@@ -671,9 +688,7 @@ def record_payment(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
-    if not inv:
-        raise HTTPException(status_code=404, detail="Invoice not found")
+    inv = _get_invoice_locked(db, invoice_id)
     if inv.status == InvoiceStatus.void:
         raise HTTPException(status_code=400, detail="Cannot record payment on a voided invoice")
     balance = _balance(inv)
@@ -701,7 +716,9 @@ def delete_payment(payment_id: int, db: Session = Depends(get_db), current_user:
     p = db.query(InvoicePayment).filter(InvoicePayment.id == payment_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Payment not found")
-    inv = p.invoice
+    inv = _get_invoice_locked(db, p.invoice_id)
+    if not db.query(InvoicePayment.id).filter(InvoicePayment.id == payment_id).first():
+        raise HTTPException(status_code=404, detail="Payment not found")   # deleted while we waited
     write_audit(db, invoice_id=inv.id, actor_id=current_user.id, actor_label=current_user.name,
                 action="payment_deleted", field="payment", old_value=f"${_money(p.amount)} ({p.method or 'payment'})")
     db.delete(p)

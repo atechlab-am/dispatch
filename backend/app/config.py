@@ -124,3 +124,6 @@ for _name, _vals in (("TOTP_ENCRYPTION_KEY", [TOTP_ENCRYPTION_KEY] if TOTP_ENCRY
 
 # Office time zone, for times the server writes into text (appointment notifications).
 APP_TIMEZONE = os.environ.get("APP_TIMEZONE") or "America/Toronto"
+
+# Payment term, in days, of invoices nobody fills in by hand: made by a schedule or from a quote.
+INVOICE_DUE_DAYS: int = int(os.environ.get("INVOICE_DUE_DAYS") or 30)

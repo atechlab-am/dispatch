@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from .. import config
 from ..database import get_db
 from ..models.models import RecurringInvoice, RecurringInvoiceLine, User
+from ..refs import check_refs
 from ..schemas import RecurringInvoiceIn, RecurringInvoiceOut
 from ..security import require_admin
 
@@ -44,7 +45,8 @@ def create_recurring_invoice(
 ):
     if not config.FEATURE_RECURRING_INVOICING:
         raise HTTPException(status_code=503, detail="This feature is disabled")
-    from ..tasks import next_run_after
+    from ..tasks import plan_first_run
+    check_refs(db, client_id=body.client_id)
     r = RecurringInvoice(
         name=body.name,
         active=body.active,
@@ -57,8 +59,8 @@ def create_recurring_invoice(
         notes=body.notes,
         auto_send=body.auto_send,
         created_by=current_user.id,
-        next_run=next_run_after(body.interval, datetime.now(timezone.utc)),
     )
+    plan_first_run(r, datetime.now(timezone.utc))
     db.add(r)
     db.flush()
     _apply_lines(r, body.lines, db)
@@ -90,10 +92,12 @@ def update_recurring_invoice(
 ):
     if not config.FEATURE_RECURRING_INVOICING:
         raise HTTPException(status_code=503, detail="This feature is disabled")
-    from ..tasks import next_run_after
+    from ..tasks import replan_after_edit
     r = db.query(RecurringInvoice).filter(RecurringInvoice.id == recurring_invoice_id).first()
     if not r:
         raise HTTPException(status_code=404, detail="Not found")
+    check_refs(db, client_id=body.client_id if body.client_id != r.client_id else None)
+    old_interval, was_active = r.interval, r.active
 
     r.name = body.name
     r.active = body.active
@@ -105,7 +109,7 @@ def update_recurring_invoice(
     r.tax_rate = body.tax_rate
     r.notes = body.notes
     r.auto_send = body.auto_send
-    r.next_run = next_run_after(body.interval, datetime.now(timezone.utc))
+    replan_after_edit(r, old_interval=old_interval, was_active=was_active, now=datetime.now(timezone.utc))
     r.consecutive_failures = 0   # an edit is a fix attempt: start counting afresh
     r.last_error = None
 

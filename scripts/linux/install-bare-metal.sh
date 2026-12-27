@@ -268,7 +268,7 @@ User=dispatch
 Group=dispatch
 WorkingDirectory=${REPO_DIR}/backend
 EnvironmentFile=${REPO_DIR}/.env
-ExecStart=${REPO_DIR}/backend/venv/bin/gunicorn app.main:app -k uvicorn.workers.UvicornWorker --workers 2 --bind 0.0.0.0:8000 --access-logfile - --error-logfile -
+ExecStart=${REPO_DIR}/backend/venv/bin/gunicorn app.main:app -k uvicorn.workers.UvicornWorker --workers 2 --bind 127.0.0.1:8000 --access-logfile - --error-logfile -
 Restart=on-failure
 RestartSec=3
 
@@ -285,7 +285,14 @@ echo
 echo "==> Step 8/9: Building the frontend (npm ci && npm run build)..."
 npm ci
 npm run build
-echo "    Built to ${REPO_DIR}/dist"
+# nginx serves a copy: home folders are closed to other users (Ubuntu 24.04), so it can't read ours.
+WEB_DIR=/var/www/dispatch
+sudo mkdir -p "$WEB_DIR"
+sudo rm -rf "${WEB_DIR:?}/dist"
+sudo cp -r dist "$WEB_DIR/dist"
+sudo chmod -R a+rX "$WEB_DIR"
+command -v restorecon > /dev/null 2>&1 && sudo restorecon -R "$WEB_DIR" || true
+echo "    Built, and copied to ${WEB_DIR}/dist"
 
 # ── Step 9/9: nginx ───────────────────────────────────────────────────────────
 echo
@@ -295,7 +302,7 @@ STAFF_CONF_CONTENT=$(cat << EOF
 server {
     listen 80;
     server_name _;
-    root ${REPO_DIR}/dist;
+    root ${WEB_DIR}/dist;
     index index.html;
 
     client_max_body_size 25m;
@@ -324,7 +331,7 @@ PORTAL_CONF_CONTENT=$(cat << EOF
 server {
     listen ${PORTAL_PORT};
     server_name _;
-    root ${REPO_DIR}/dist;
+    root ${WEB_DIR}/dist;
     index portal.html;
 
     client_max_body_size 1m;

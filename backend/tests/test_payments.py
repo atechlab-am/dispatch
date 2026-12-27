@@ -6,6 +6,7 @@ import pytest
 from unittest.mock import patch, MagicMock
 
 from app import config
+from .conftest import activate_portal
 
 _email_counter = itertools.count()
 
@@ -24,6 +25,7 @@ def paid_client_setup(client, admin_headers):
         "client_id": client_id, "email": f"portaluser{n}@payer.com", "name": "Portal User", "password": "portalpass123",
     }, headers=admin_headers)
     assert r.status_code == 201
+    activate_portal(f"portaluser{n}@payer.com")
 
     r = client.post("/api/invoices", json={
         "client_id": client_id, "client_name": "Payer Co", "client_email": "payer@example.com",
@@ -78,6 +80,7 @@ def test_checkout_session_rejects_other_clients_invoice(client, admin_headers, p
     client.post("/api/portal/accounts", json={
         "client_id": other_client_id, "email": "other@portal.com", "name": "Other User", "password": "otherpass123",
     }, headers=admin_headers)
+    activate_portal("other@portal.com")
     r = client.post("/api/portal/auth/login", json={"email": "other@portal.com", "password": "otherpass123"})
     other_headers = {"Authorization": f"Bearer {r.json()['access_token']}"}
 

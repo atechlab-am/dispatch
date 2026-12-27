@@ -1,6 +1,6 @@
 import html as html_lib
 import sys
-from datetime import datetime, date, timezone
+from datetime import datetime, date, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -20,6 +20,9 @@ from .. import email as mail
 from ..audit import write_audit
 from .invoices import _billed_on, _compute_totals, _line_amount, link_ticket   # shared exact-cents math; line amount = qty x unit price, server-side
 from .. import config
+from ..refs import check_refs
+from ..schemas import Amount
+from ..sla import recompute as recompute_sla
 from ..document_branding import get_document_branding, logo_html, render_template, TemplateRenderError
 
 router = APIRouter(prefix="/quotes", tags=["quotes"])
@@ -30,8 +33,8 @@ router = APIRouter(prefix="/quotes", tags=["quotes"])
 class QuoteLineIn(BaseModel):
     description: str = Field("", max_length=500)
     item_type: QuoteLineType = QuoteLineType.labor
-    qty: float = 1
-    unit_price: float = 0
+    qty: Amount = 1
+    unit_price: Amount = 0
     amount: float = 0
 
 
@@ -129,6 +132,14 @@ def _make_quote_id(db: Session) -> str:
     return next_id(db, Quote, "QUO")
 
 
+def _get_quote_locked(db: Session, quote_id: str) -> Quote:
+    """Held until commit: two clicks can't both approve or convert the same quote."""
+    q = db.query(Quote).filter(Quote.id == quote_id).with_for_update(of=Quote).first()
+    if not q:
+        raise HTTPException(status_code=404, detail="Quote not found")
+    return q
+
+
 # ─── Routes ──────────────────────────────────────────────────────────────────
 
 @router.get("", response_model=QuotesPage)
@@ -161,6 +172,7 @@ def create_quote(
     current_user: User = Depends(get_current_user),
 ):
     _require_quotes_enabled()
+    check_refs(db, client_id=body.client_id, ticket_id=body.ticket_id)
     subtotal, tax_amount, total = _compute_totals(body.lines, body.tax_rate)
     now = datetime.now(timezone.utc)
     q = Quote(
@@ -209,12 +221,11 @@ def update_quote(
     _: User = Depends(get_current_user),
 ):
     _require_quotes_enabled()
-    q = db.query(Quote).filter(Quote.id == quote_id).first()
-    if not q:
-        raise HTTPException(status_code=404, detail="Quote not found")
+    q = _get_quote_locked(db, quote_id)
     if q.status != QuoteStatus.draft:
         raise HTTPException(status_code=400, detail="Only Draft quotes can be edited")
 
+    check_refs(db, client_id=body.client_id, ticket_id=body.ticket_id)
     subtotal, tax_amount, total = _compute_totals(body.lines, body.tax_rate)
     q.ticket_id = body.ticket_id
     q.client_id = body.client_id
@@ -278,6 +289,7 @@ def _auto_create_ticket_from_quote(db: Session, q: Quote, current_user: User):
             updated_at=now,
             created_by=current_user.id,
         )
+        recompute_sla(db, ticket)
         db.add(ticket)
         db.flush()
         for line in q.lines:
@@ -306,9 +318,7 @@ def update_quote_status(
     current_user: User = Depends(get_current_user),
 ):
     _require_quotes_enabled()
-    q = db.query(Quote).filter(Quote.id == quote_id).first()
-    if not q:
-        raise HTTPException(status_code=404, detail="Quote not found")
+    q = _get_quote_locked(db, quote_id)
     allowed = _ALLOWED_TRANSITIONS.get(q.status, set())
     if body.status not in allowed:
         raise HTTPException(status_code=400, detail=f"Cannot move quote from {q.status} to {body.status}")
@@ -345,9 +355,7 @@ def convert_quote_to_invoice(
 
     The quote's ticket is linked to the new invoice, so its hour logs can't be invoiced a second time."""
     _require_quotes_enabled()
-    q = db.query(Quote).filter(Quote.id == quote_id).first()
-    if not q:
-        raise HTTPException(status_code=404, detail="Quote not found")
+    q = _get_quote_locked(db, quote_id)
     if q.status != QuoteStatus.approved:
         raise HTTPException(status_code=400, detail="Only Approved quotes can be converted to an invoice")
     if q.converted_invoice_id:
@@ -369,6 +377,7 @@ def convert_quote_to_invoice(
         client_address=q.client_address,
         status=InvoiceStatus.draft,
         issue_date=office_today(),
+        due_date=office_today() + timedelta(days=config.INVOICE_DUE_DAYS),
         notes=q.notes,
         subtotal=q.subtotal,
         tax_rate=q.tax_rate,

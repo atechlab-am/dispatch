@@ -5,10 +5,13 @@ database / SMTP / pg_dump work off the event loop onto a thread, and (b) takes a
 advisory lock (see joblock.py) so that with several gunicorn workers only one runs a job at a time.
 """
 import asyncio
+import calendar
 import logging
 from datetime import datetime, timezone, timedelta
 
+from . import config
 from .joblock import run_locked
+from .timeutil import as_utc, office_today, office_zone
 
 logger = logging.getLogger(__name__)
 
@@ -22,28 +25,46 @@ async def _run_job(name: str, fn) -> bool:
     return await asyncio.to_thread(run_locked, name, fn)
 
 
-def next_run_after(interval: str, from_dt: datetime) -> datetime:
-    """Return the next scheduled run datetime after from_dt."""
+def next_run_after(interval: str, from_dt: datetime, anchor_day: int | None = None) -> datetime:
+    """The next scheduled run after from_dt. `anchor_day` is the day of the month the schedule was planned
+    on: without it a schedule for the 31st would move to the 28th in February and stay there."""
     if interval == "daily":
         return from_dt + timedelta(days=1)
     if interval == "weekly":
         return from_dt + timedelta(weeks=1)
-    if interval == "monthly":
-        # Same day next month, clamped to month end
-        m = from_dt.month + 1
-        y = from_dt.year + (m - 1) // 12
-        m = ((m - 1) % 12) + 1
-        import calendar
-        last_day = calendar.monthrange(y, m)[1]
-        return from_dt.replace(year=y, month=m, day=min(from_dt.day, last_day))
-    if interval == "quarterly":
-        m = from_dt.month + 3
-        y = from_dt.year + (m - 1) // 12
-        m = ((m - 1) % 12) + 1
-        import calendar
-        last_day = calendar.monthrange(y, m)[1]
-        return from_dt.replace(year=y, month=m, day=min(from_dt.day, last_day))
+    if interval in ("monthly", "quarterly"):
+        months = from_dt.month - 1 + (1 if interval == "monthly" else 3)
+        year, month = from_dt.year + months // 12, months % 12 + 1
+        last_day = calendar.monthrange(year, month)[1]
+        return from_dt.replace(year=year, month=month, day=min(anchor_day or from_dt.day, last_day))
     raise ValueError(f"Unknown interval: {interval}")
+
+
+def plan_first_run(r, now: datetime) -> None:
+    """Start a schedule: the first run is one interval from now, at this time of day in the office."""
+    local = now.astimezone(office_zone())
+    r.anchor_day = local.day
+    r.next_run = next_run_after(getattr(r.interval, "value", r.interval), local).astimezone(timezone.utc)
+
+
+def plan_next_run(r, now: datetime) -> None:
+    """Move on from the planned time, not from the moment the job happened to run, which would push every
+    run a little later. Runs missed while the app was down are not made up one by one."""
+    local = as_utc(r.next_run).astimezone(office_zone())
+    if r.anchor_day is None:   # planned before 1.77.0
+        r.anchor_day = local.day
+    while local <= now:
+        local = next_run_after(getattr(r.interval, "value", r.interval), local, r.anchor_day)
+    r.next_run = local.astimezone(timezone.utc)
+
+
+def replan_after_edit(r, *, old_interval, was_active: bool, now: datetime) -> None:
+    """An edit keeps the planned time (it used to start the interval again, so correcting a typo in a monthly
+    schedule skipped weeks). A run that failed is tried again; one that passed while paused is not."""
+    if getattr(old_interval, "value", old_interval) != getattr(r.interval, "value", r.interval):
+        plan_first_run(r, now)
+    elif not was_active and not r.consecutive_failures:
+        plan_next_run(r, now)
 
 
 async def recurring_ticket_loop():
@@ -148,10 +169,7 @@ def _fire_recurring_ticket(db, r, now):
     write_audit(db, ticket_id=ticket_id, actor_id=None, actor_label="System (recurring)", action="created")
 
     r.last_ticket_id = ticket_id
-    r.next_run = next_run_after(
-        r.interval.value if hasattr(r.interval, "value") else r.interval,
-        now,
-    )
+    plan_next_run(r, now)
     db.commit()
     logger.info("Recurring ticket fired: %s → %s", r.name, ticket_id)
 
@@ -193,13 +211,14 @@ def _fire_recurring_invoice(db, r, now):
     auto_send is set. The invoice is committed *before* the email goes out, so a mail failure can't
     cause the same invoice to be created again next run."""
     from .models.models import Invoice, InvoiceLine
-    from .routers.invoices import _make_invoice_id, _compute_totals, _send_invoice_email, InvoiceLineIn
+    from .routers.invoices import _make_invoice_id, _compute_totals, _line_amount, _send_invoice_email, InvoiceLineIn
     from .audit import write_audit
     from .email import EmailError
     from .notifications import create_notification
 
     invoice_id = _make_invoice_id(db)
-    month_label = now.strftime("%B %Y")
+    today = office_today()
+    month_label = today.strftime("%B %Y")
     lines = [
         InvoiceLineIn(
             description=l.description.replace("{month}", month_label),
@@ -219,6 +238,8 @@ def _fire_recurring_invoice(db, r, now):
         subtotal=subtotal,
         tax_amount=tax_amount,
         total=total,
+        issue_date=today,
+        due_date=today + timedelta(days=config.INVOICE_DUE_DAYS),
         notes=r.notes,
         created_by=r.created_by,
     )
@@ -230,15 +251,12 @@ def _fire_recurring_invoice(db, r, now):
             description=l.description,
             qty=l.qty,
             unit_price=l.unit_price,
-            amount=round(l.qty * l.unit_price, 2),
+            amount=_line_amount(l),
         ))
     write_audit(db, invoice_id=invoice_id, actor_id=None, actor_label="System (recurring)", action="created")
 
     r.last_invoice_id = invoice_id
-    r.next_run = next_run_after(
-        r.interval.value if hasattr(r.interval, "value") else r.interval,
-        now,
-    )
+    plan_next_run(r, now)
     db.commit()
 
     if r.auto_send and r.client_email:
@@ -272,7 +290,6 @@ async def backup_loop():
     restart no longer pushes the next backup out by a full interval, and several workers can't each
     take their own backup. Skips the run entirely when the NAS isn't configured, rather than
     failing loudly every cycle."""
-    from . import config
 
     while True:
         await asyncio.sleep(BACKUP_CHECK_SECONDS)
@@ -320,7 +337,6 @@ def fail_orphaned_backup_runs() -> int:
 
 def _backup_due(db, now: datetime) -> bool:
     from sqlalchemy import func
-    from . import config
     from .models.models import BackupRun
 
     def _aware(dt):
@@ -367,13 +383,13 @@ def _run_scheduled_backup():
 
 
 def _check_sla_breaches():
-    """Notify the assignee (or all admins, if unassigned) once per breach.
+    """Notify the assignee (or all admins, if unassigned) once for a late first answer
+    and once for a late solution.
 
     A ticket is a candidate if it isn't paused (Awaiting Client/On Hold) and
-    isn't already Resolved/Closed. `sla_breach_notified_at` guards against
-    re-notifying every 5-minute cycle for the same still-breached ticket; it
-    is cleared whenever a ticket's SLA deadlines are recomputed (status change,
-    resume from pause) so a ticket can be re-notified after being reopened.
+    isn't already Resolved/Closed. `sla_response_notified_at` and
+    `sla_breach_notified_at` guard against repeating a warning every 5 minutes;
+    sla.py clears them when the deadlines move, so a reopened ticket can warn again.
     """
     from .database import SessionLocal
     from .models.models import Ticket, TicketStatus, User, UserRole
@@ -385,32 +401,36 @@ def _check_sla_breaches():
     with SessionLocal() as db:
         candidates = db.query(Ticket).filter(
             Ticket.sla_paused_at.is_(None),
-            Ticket.sla_breach_notified_at.is_(None),
             Ticket.status.notin_(TERMINAL),
         ).all()
 
-        breached = [
-            t for t in candidates
-            if (t.sla_response_due and t.sla_response_due.replace(tzinfo=timezone.utc) < now)
-            or (t.sla_resolution_due and t.sla_resolution_due.replace(tzinfo=timezone.utc) < now)
-        ]
-        if not breached:
+        late = []
+        for t in candidates:
+            solution = t.sla_breach_notified_at is None and t.sla_resolution_due and as_utc(t.sla_resolution_due) < now
+            answer = (t.sla_response_notified_at is None and t.first_response_at is None
+                      and t.sla_response_due and as_utc(t.sla_response_due) < now)
+            if solution or answer:
+                late.append((t, solution))
+        if not late:
             return
 
         admin_ids = [u.id for u in db.query(User.id).filter(User.role == UserRole.admin, User.active == True).all()]
 
         notified = 0
-        for t in breached:
+        for t, solution in late:
             tid = t.id
             try:
-                message = f"SLA breached on ticket {t.id}: {t.title}"
+                message = (f"SLA breached on ticket {t.id}: {t.title}" if solution
+                           else f"SLA: ticket {t.id} still has no first answer: {t.title}")
                 recipients = [t.assigned_to] if t.assigned_to else admin_ids
                 for uid in recipients:
                     create_notification(db, user_id=uid, ticket_id=t.id, kind="sla_breach", message=message)
-                t.sla_breach_notified_at = now
+                t.sla_response_notified_at = t.sla_response_notified_at or now
+                if solution:
+                    t.sla_breach_notified_at = now
                 db.commit()   # per ticket: one failure can't undo (or block) the others' notifications
                 notified += 1
             except Exception:
                 db.rollback()
                 logger.exception("SLA escalation failed for ticket %s; will retry next run", tid)
-        logger.info("SLA escalation: notified on %d of %d breached ticket(s)", notified, len(breached))
+        logger.info("SLA escalation: notified on %d of %d breached ticket(s)", notified, len(late))

@@ -61,6 +61,10 @@ export function getRefreshToken() {
   return _refreshToken;
 }
 
+// Did the server refuse the session, or could it just not answer (network, 429, 502)? Only a refusal
+// means the user has to sign in again.
+export const isSessionRefused = (e) => [401, 403].includes(e?.response?.status);
+
 export function registerLogoutHandler(fn) {
   _onLogout = fn;
 }
@@ -73,6 +77,8 @@ const client = axios.create({
 // Inject access token on every request; let browser set Content-Type for multipart
 client.interceptors.request.use((config) => {
   if (_accessToken) config.headers.Authorization = `Bearer ${_accessToken}`;
+  // Filled in here so that a request sent again after a token refresh carries the new token, not the used one.
+  if (config.withRefreshToken) config.data = { refresh_token: _refreshToken };
   if (config.data instanceof FormData) {
     delete config.headers["Content-Type"];
     delete config.headers["content-type"];
@@ -109,7 +115,14 @@ client.interceptors.response.use(
       _refreshQueue = [];
       original.headers.Authorization = `Bearer ${data.access_token}`;
       return client(original);
-    } catch {
+    } catch (refreshErr) {
+      if (!isSessionRefused(refreshErr)) {
+        // The session may still be fine: report the real reason and keep the tokens for the next try.
+        normalizeError(refreshErr);
+        _refreshQueue.forEach(({ reject }) => reject(refreshErr));
+        _refreshQueue = [];
+        return Promise.reject(refreshErr);
+      }
       clearTokens();
       _refreshQueue.forEach(({ reject }) => reject(err));
       _refreshQueue = [];

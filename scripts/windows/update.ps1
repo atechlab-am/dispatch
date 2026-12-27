@@ -32,12 +32,13 @@ Write-Host "==> Backing up before update (best-effort, requires BACKUP_NAS_HOST 
 docker compose exec -T backend python3 -c "from app.backup import run_backup; r = run_backup(); print('Backup:', 'OK' if r.success else f'skipped/failed: {r.error}')" 2>$null
 # Best-effort: don't fail the update if the backup step errors (e.g. backups not configured)
 
+# The app keeps running while the new images are built: a failed build then costs no downtime.
+Write-Host "==> Rebuilding images (no cache; the app stays up meanwhile)..."
+docker compose build --no-cache
+if ($LASTEXITCODE -ne 0) { throw "docker compose build failed. The app is still running on the version it had." }
+
 Write-Host "==> Stopping containers (volumes preserved)..."
 docker compose down
-
-Write-Host "==> Rebuilding images (no cache)..."
-docker compose build --no-cache
-if ($LASTEXITCODE -ne 0) { throw "docker compose build failed" }
 
 Write-Host "==> Removing old images and build cache (volumes preserved)..."
 docker image prune -f

@@ -64,7 +64,7 @@ def global_search(
         )
 
     return {
-        "tickets": [{"id": t.id, "title": t.title, "status": str(t.status), "client_name": t.client_name} for t in tickets],
+        "tickets": [{"id": t.id, "title": t.title, "status": t.status.value, "client_name": t.client_name} for t in tickets],
         "clients": [{"id": c.id, "name": c.name, "company": c.company, "email": c.email} for c in clients],
         "invoices": [{"id": i.id, "client_name": i.client_name, "status": str(i.status), "total": float(i.total)} for i in invoices],
         "quotes": [{"id": q_.id, "client_name": q_.client_name, "status": str(q_.status), "total": float(q_.total)} for q_ in quotes],

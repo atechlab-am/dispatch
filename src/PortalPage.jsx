@@ -70,6 +70,7 @@ function SlugEditor({ slugClient, onUpdated, showToast }) {
         company: slugClient.company,
         notes: slugClient.notes,
         slug: slug || null,
+        sla_tier: slugClient.sla_tier || null,
       });
       onUpdated(updated);
       setEditing(false);
@@ -117,14 +118,14 @@ function SlugEditor({ slugClient, onUpdated, showToast }) {
 // For business: user must pick from the contact dropdown; name/email are pre-filled and locked.
 // For residential: free-text name + email.
 
-function AddUserForm({ portalClientId, contacts, onAdded, onCancel, showToast }) {
+function AddUserForm({ portalClientId, contacts, defaults, onAdded, onCancel, showToast }) {
   const isBusiness = contacts.length > 0;
   // The primary record (lowest id in the company group, same convention as
   // ClientsPage.jsx) holds the company-level billing email, not a named
   // person — labeled explicitly so it isn't mistaken for a regular contact.
   const primaryContactId = isBusiness ? String(contacts.reduce((min, c) => c.id < min.id ? c : min).id) : null;
   const [selectedId, setSelectedId] = useState("");
-  const [form, setForm] = useState({ name: "", email: "", password: "" });
+  const [form, setForm] = useState({ name: "", email: "", ...defaults, password: "" });
   const [saving, setSaving] = useState(false);
 
   function handlePick(e) {
@@ -293,7 +294,7 @@ function UserRow({ account, onUpdated, onDeleted, showToast }) {
 
 // ─── Portal card (one per business group or residential individual) ────────────
 
-function PortalCard({ label, subtitle, badge, slugClient, contacts, portalClientId, portalAccounts, allAccounts, onClientUpdated, onAccountsChanged, showToast, defaultExpanded }) {
+function PortalCard({ label, subtitle, badge, slugClient, contacts, newUserDefaults, portalClientId, portalAccounts, allAccounts, onClientUpdated, onAccountsChanged, showToast, defaultExpanded }) {
   const [localAccounts, setLocalAccounts] = useState(portalAccounts);
   const [showAdd, setShowAdd] = useState(false);
   const [expanded, setExpanded] = useState(!!defaultExpanded);
@@ -430,6 +431,7 @@ function PortalCard({ label, subtitle, badge, slugClient, contacts, portalClient
                   <AddUserForm
                     portalClientId={portalClientId}
                     contacts={contacts}
+                    defaults={newUserDefaults}
                     onAdded={handleAdded}
                     onCancel={() => setShowAdd(false)}
                     showToast={showToast}
@@ -606,9 +608,10 @@ export default function PortalPage({ showToast }) {
               key={client.id}
               label={client.name}
               subtitle={client.email || null}
-              slugClient={client.slug ? client : null}
-              contacts={[client]}
-              portalClientId={client.slug ? client.id : null}
+              slugClient={client}
+              contacts={[]}
+              newUserDefaults={{ name: client.name, email: client.email || "" }}
+              portalClientId={client.id}
               portalAccounts={portalAccounts}
               allAccounts={accounts}
               onClientUpdated={handleClientUpdated}

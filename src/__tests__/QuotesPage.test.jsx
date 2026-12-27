@@ -142,3 +142,23 @@ test("a failed send shows the reason from the server", async () => {
   fireEvent.click(screen.getByText("Send Quote"));
   await waitFor(() => expect(showToast).toHaveBeenCalledWith("Quote not sent: the mail server could not be reached", "err"));
 });
+
+test("a quote with unsaved edits is not sent or printed: the saved version would go out", async () => {
+  const showToast = vi.fn();
+  render(
+    <MemoryRouter initialEntries={["/quotes/QUO-2026-00042"]}>
+      <Routes><Route path="/quotes/:quoteId" element={<QuoteEditorRoute showToast={showToast} />} /></Routes>
+    </MemoryRouter>
+  );
+  fireEvent.change(await screen.findByDisplayValue("Office Network Upgrade"), { target: { value: "Bigger upgrade" } });
+  fireEvent.click(screen.getByText("✉ Send"));
+  fireEvent.click(screen.getByText("⬇ PDF"));
+
+  expect(screen.queryByText("Send Quote")).not.toBeInTheDocument();
+  expect(showToast).toHaveBeenCalledTimes(2);
+  expect(showToast).toHaveBeenCalledWith("You have unsaved changes. Save them first.", "err");
+
+  fireEvent.change(screen.getByDisplayValue("Bigger upgrade"), { target: { value: "Office Network Upgrade" } });
+  fireEvent.click(screen.getByText("✉ Send"));
+  expect(await screen.findByText("Send Quote")).toBeInTheDocument();
+});

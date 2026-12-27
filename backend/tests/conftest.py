@@ -106,6 +106,14 @@ def tech_headers(client):
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
+def activate_portal(email: str) -> None:
+    """As if the client had replaced the password they were given; until then the portal refuses everything else."""
+    from app.models.models import ClientPortalUser
+    with _db_module.SessionLocal() as db:
+        db.query(ClientPortalUser).filter(ClientPortalUser.email == email).update({"must_change_password": False})
+        db.commit()
+
+
 @pytest.fixture()
 def client_no_seed():
     """Fresh DB with no users — used for setup wizard tests."""

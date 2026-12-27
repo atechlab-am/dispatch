@@ -15,14 +15,16 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func
+from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.orm import Session
 
 from .. import config
 from ..database import get_db
-from ..models.models import Ticket, TicketComment, ClientType, TicketPriority
+from ..models.models import Client, Ticket, TicketComment, TicketStatus, ClientType, TicketPriority
 from ..audit import write_audit
-from ..notifications import create_notification
-from .tickets import _make_ticket_id, _sla_deadlines
+from ..notifications import create_notification, notify_admins
+from ..sla import change_status
+from .tickets import _client_sla_tier, _make_ticket_id, _sla_deadlines
 
 router = APIRouter(prefix="/inbound-email", tags=["inbound-email"])
 logger = logging.getLogger(__name__)
@@ -105,6 +107,11 @@ async def inbound_email_webhook(secret: str, request: Request, db: Session = Dep
 
     try:
         _handle_inbound_email(payload, db)
+    except (OperationalError, InterfaceError):
+        # The database is away for a moment. Anything but a 2xx makes Postmark try again later.
+        db.rollback()
+        logger.exception("Database unavailable; asking for the email to be delivered again")
+        raise HTTPException(status_code=503, detail="Try again later")
     except Exception:
         db.rollback()   # leave the session usable; a failed flush would poison it
         # Log and swallow — Postmark expects 2xx or it will retry/dead-letter.
@@ -114,18 +121,28 @@ async def inbound_email_webhook(secret: str, request: Request, db: Session = Dep
     return {"received": True}
 
 
+def _client_by_email(db: Session, email: str) -> Client | None:
+    """The client this address belongs to. None when several unrelated clients share it: guessing would show
+    the email to the wrong one in the portal."""
+    if not email:
+        return None
+    found = db.query(Client).filter(func.lower(Client.email) == email.strip().lower()).order_by(Client.id).all()
+    companies = {(c.company or "").strip() or c.id for c in found}
+    return found[0] if len(companies) == 1 else None
+
+
 def _handle_inbound_email(payload: dict, db: Session) -> None:
-    message_id = (payload.get("MessageID") or "").strip() or None
+    message_id = str(payload.get("MessageID") or "").strip()[:255] or None
     if message_id:
-        existing = db.query(TicketComment).filter(TicketComment.external_message_id == message_id).first()
-        if existing:
+        if (db.query(TicketComment.id).filter(TicketComment.external_message_id == message_id).first()
+                or db.query(Ticket.id).filter(Ticket.external_message_id == message_id).first()):
             return  # already processed this exact inbound message (webhook retry)
 
     sender_email, sender_name = _extract_sender(payload)
-    sender_email = sender_email[:255]
-    sender_name = sender_name[:255]
-    subject = str(payload.get("Subject") or "")[:500]
-    body = _extract_body(payload)[:MAX_BODY_CHARS]
+    sender_email = sender_email[:255].replace("\x00", "")
+    sender_name = sender_name[:255].replace("\x00", "")
+    subject = str(payload.get("Subject") or "")[:500].replace("\x00", "")
+    body = _extract_body(payload)[:MAX_BODY_CHARS].replace("\x00", "")   # PostgreSQL text can't hold NUL
 
     if _is_automated(payload, sender_email):
         logger.info("Ignoring automated inbound email from %s", sender_email)
@@ -164,13 +181,21 @@ def _handle_inbound_email(payload: dict, db: Session) -> None:
             is_internal=not sender_matches,
         )
         db.add(comment)
-        db.commit()
-
+        # The client says it isn't solved. A Closed ticket is usually paid for, so there staff decide.
+        reopened = sender_matches and ticket.status == TicketStatus.resolved
+        if reopened:
+            change_status(ticket, TicketStatus.open, now)
+            write_audit(db, ticket_id=ticket.id, actor_id=None, actor_label=sender_email, action="status_changed",
+                        field="status", old_value="Resolved", new_value="Open")
+        message = f"New reply from {sender_email} on ticket {ticket.id}"
+        if reopened:
+            message += " (reopened)"
+        elif ticket.status == TicketStatus.closed:
+            message += " (closed)"
         if ticket.assigned_to:
-            create_notification(
-                db, user_id=ticket.assigned_to, ticket_id=ticket.id, kind="comment_added",
-                message=f"New reply from {sender_email} on ticket {ticket.id}",
-            )
+            create_notification(db, user_id=ticket.assigned_to, ticket_id=ticket.id, kind="comment_added", message=message)
+        else:
+            notify_admins(db, ticket_id=ticket.id, kind="comment_added", message=message)
         write_audit(db, ticket_id=ticket.id, actor_id=None, actor_label=sender_email, action="comment_added")
         db.commit()
         return
@@ -188,10 +213,14 @@ def _handle_inbound_email(payload: dict, db: Session) -> None:
         logger.warning("Inbound email flood from %s; dropping", sender_email)
         return
     ticket_id = _make_ticket_id(db)
-    sla_response, sla_resolution = _sla_deadlines(TicketPriority.medium.value, now)
+    client = _client_by_email(db, sender_email)
+    sla_response, sla_resolution = _sla_deadlines(
+        TicketPriority.medium.value, now, _client_sla_tier(db, client.id if client else None))
     new_ticket = Ticket(
         id=ticket_id,
-        client_type=ClientType.business,
+        client_type=client.client_type if client else ClientType.business,
+        client_id=client.id if client else None,
+        external_message_id=message_id,
         client_name=sender_name or sender_email,
         client_email=sender_email,
         title=subject or "(no subject)",
@@ -204,7 +233,8 @@ def _handle_inbound_email(payload: dict, db: Session) -> None:
         sla_resolution_due=sla_resolution,
     )
     db.add(new_ticket)
-    db.commit()
-
+    db.flush()
     write_audit(db, ticket_id=ticket_id, actor_id=None, actor_label=sender_email, action="created")
+    notify_admins(db, ticket_id=ticket_id, kind="email_ticket_created",
+                  message=f"New ticket {ticket_id} by email from {sender_email}: {new_ticket.title}")
     db.commit()

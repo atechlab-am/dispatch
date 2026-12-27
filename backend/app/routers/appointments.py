@@ -11,7 +11,8 @@ from ..schemas import AppointmentIn, AppointmentOut
 from ..security import get_current_user
 from ..audit import write_audit
 from ..notifications import create_notification
-from ..timeutil import office_time
+from ..refs import check_refs
+from ..timeutil import as_utc, office_time
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
 
@@ -31,6 +32,10 @@ def _to_out(a: Appointment) -> AppointmentOut:
         lead_business_name=a.lead.business_name if a.lead else "",
         technician_name=a.technician.name if a.technician else "",
     )
+
+
+def _subject(a: Appointment) -> str:
+    return a.ticket.title if a.ticket else (a.lead.business_name if a.lead else "")
 
 
 def _validate_exactly_one_target(body: AppointmentIn) -> None:
@@ -79,6 +84,7 @@ def create_appointment(
         if not lead:
             raise HTTPException(status_code=404, detail="Lead not found")
 
+    check_refs(db, user_id=body.technician_id)
     appt = Appointment(
         ticket_id=body.ticket_id,
         lead_id=body.lead_id,
@@ -124,7 +130,11 @@ def update_appointment(
     if body.end_at <= body.start_at:
         raise HTTPException(status_code=400, detail="end_at must be after start_at")
 
-    old_start, old_technician_id = appt.start_at, appt.technician_id
+    check_refs(db, ticket_id=body.ticket_id, user_id=body.technician_id)
+    if body.lead_id and not db.query(Lead.id).filter(Lead.id == body.lead_id).first():
+        raise HTTPException(status_code=422, detail="Lead not found")
+
+    old_start, old_end, old_technician_id = appt.start_at, appt.end_at, appt.technician_id
     old_technician = db.query(User).filter(User.id == old_technician_id).first()
 
     appt.ticket_id = body.ticket_id
@@ -147,6 +157,15 @@ def update_appointment(
         create_notification(
             db, user_id=body.technician_id, ticket_id=appt.ticket_id, kind="appointment_scheduled",
             message=f"You've been scheduled for a rescheduled appointment on {office_time(body.start_at)}",
+        )
+        create_notification(
+            db, user_id=old_technician_id, ticket_id=appt.ticket_id, kind="appointment_scheduled",
+            message=f"Your appointment for {_subject(appt)} on {office_time(old_start)} was given to someone else",
+        )
+    elif (as_utc(old_start), as_utc(old_end)) != (as_utc(body.start_at), as_utc(body.end_at)):
+        create_notification(
+            db, user_id=body.technician_id, ticket_id=appt.ticket_id, kind="appointment_scheduled",
+            message=f"Your appointment for {_subject(appt)} was moved from {office_time(old_start)} to {office_time(body.start_at)}",
         )
     db.commit()
     db.refresh(appt)
@@ -172,5 +191,9 @@ def delete_appointment(
             action="appointment_cancelled",
             old_value=f"{appt.start_at.isoformat()} – {technician.name if technician else appt.technician_id}",
         )
+    create_notification(
+        db, user_id=appt.technician_id, ticket_id=appt.ticket_id, kind="appointment_scheduled",
+        message=f"Your appointment for {_subject(appt)} on {office_time(appt.start_at)} was cancelled",
+    )
     db.delete(appt)
     db.commit()

@@ -9,6 +9,7 @@ from ..database import get_db
 from ..models.models import Client, ClientType, ClientSlaTier, Invoice, InvoicePayment, RecurringTicket, Ticket, TicketStatus
 from ..security import get_current_user
 from .. import config
+from .invoices import issued
 
 router = APIRouter(prefix="/clients", tags=["clients"])
 
@@ -35,6 +36,13 @@ class ClientIn(BaseModel):
         if v and not _SLUG_RE.match(v):
             raise ValueError("Slug must be lowercase letters, numbers, and hyphens only (e.g. acme-corp)")
         return v or None
+
+
+class ClientUpdate(ClientIn):
+    # Contacts of one company are held together by the company name. With this on, changing the name moves
+    # every contact of the company, not just this record (which would leave the others, and their portal
+    # users, behind under the old name). Off: only this person changes company.
+    rename_company: bool = False
 
 
 class ClientOut(BaseModel):
@@ -134,7 +142,7 @@ def company_summary(
     ticket_count = len(tickets)
     open_ticket_count = sum(1 for t in tickets if t.status in _TICKET_OPEN_STATUSES)
 
-    invoices = db.query(Invoice).filter(Invoice.client_id.in_(client_ids), Invoice.status != "Void").all()
+    invoices = db.query(Invoice).filter(Invoice.client_id.in_(client_ids), issued()).all()
     total_billed = round(sum(float(inv.total) for inv in invoices), 2)
     total_paid = round(sum(float(p.amount) for inv in invoices for p in inv.payments), 2)
 
@@ -163,7 +171,7 @@ def get_client(
 @router.put("/{client_id}", response_model=ClientOut)
 def update_client(
     client_id: int,
-    body: ClientIn,
+    body: ClientUpdate,
     db: Session = Depends(get_db),
     _=Depends(get_current_user),
 ):
@@ -182,6 +190,16 @@ def update_client(
         existing = db.query(Client).filter(Client.slug == body.slug, Client.id != client_id).first()
         if existing:
             raise HTTPException(status_code=409, detail=f"Slug '{body.slug}' is already in use by another client")
+
+    if body.rename_company and client.company and body.company and body.company != client.company:
+        # Two companies under one name would see each other's tickets and invoices in the portal.
+        if db.query(Client.id).filter(Client.company == body.company).first():
+            raise HTTPException(status_code=409, detail=f"There is already a company named '{body.company}'")
+        old_company = client.company
+        for contact in db.query(Client).filter(Client.company == old_company, Client.id != client_id):
+            if contact.name == old_company:
+                contact.name = body.company
+            contact.company = body.company
 
     client.name = body.name
     client.email = body.email
@@ -249,7 +267,7 @@ def client_statement(
 
     invoices = (
         db.query(Invoice)
-        .filter(Invoice.client_id == client_id)
+        .filter(Invoice.client_id == client_id, issued())
         .order_by(Invoice.issue_date.desc())
         .all()
     )
@@ -258,8 +276,6 @@ def client_statement(
     total_billed = 0.0
     total_paid = 0.0
     for inv in invoices:
-        if str(inv.status) == "Void":
-            continue
         paid = float(sum(p.amount for p in inv.payments))
         total_billed += float(inv.total)
         total_paid += paid

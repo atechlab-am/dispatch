@@ -1,4 +1,5 @@
 import pytest
+from .conftest import activate_portal
 
 TICKET_BASE = {
     "status": "Open",
@@ -133,6 +134,7 @@ def test_portal_ticket_submission_notifies_admins(client, admin_headers):
     }, headers=admin_headers)
     assert r.status_code == 201
     portal_user_id = r.json()["id"]
+    activate_portal("portalnotif@example.com")
 
     # Mint the portal access token directly rather than going through
     # /api/portal/auth/login, which is rate-limited (10/minute) and already
@@ -146,8 +148,8 @@ def test_portal_ticket_submission_notifies_admins(client, admin_headers):
     ticket_id = r.json()["id"]
 
     after = client.get("/api/notifications", headers=admin_headers).json()
-    assert len(after) == len(before) + 1
-    new_note = next(n for n in after if n["ticket_id"] == ticket_id)
+    new_note, = [n for n in after if n["ticket_id"] == ticket_id]
+    assert new_note["id"] not in {n["id"] for n in before}
     assert new_note["kind"] == "portal_ticket_submitted"
     assert "Something is broken" in new_note["message"]
 
@@ -167,8 +169,9 @@ def test_invoice_paid_in_full_notifies_creator(client, admin_headers):
     assert r.status_code == 201
 
     after = client.get("/api/notifications", headers=admin_headers).json()
-    assert len(after) == len(before) + 1
-    new_note = next(n for n in after if n["kind"] == "invoice_paid")
+    seen = {n["id"] for n in before}
+    new_note, = [n for n in after if n["id"] not in seen]
+    assert new_note["kind"] == "invoice_paid"
     assert invoice_id in new_note["message"]
     assert new_note["ticket_id"] is None
 

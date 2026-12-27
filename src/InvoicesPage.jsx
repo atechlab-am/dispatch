@@ -6,7 +6,7 @@ import {
   listPayments, recordPayment, deletePayment, sendInvoiceEmail, invoicePdfUrl,
   listUnbilledTickets, listUnbilledTicketsForClient, attachTickets, detachTicket, markTicketsPaid,
 } from "./api/invoices.js";
-import { localDay } from "./helpers.js";
+import { lineAmount, localDay, taxOn } from "./helpers.js";
 import { listClients } from "./api/clients.js";
 import { openPdfWithAuth } from "./api/client.js";
 import {
@@ -60,11 +60,12 @@ const STATUSES = ["Active", "All", "Draft", "Sent", "Paid", "Void"];
 const PAYMENT_METHODS = ["Cash", "Cheque", "E-Transfer", "Credit Card", "Debit", "Other"];
 
 const EMPTY_LINE = { description: "", qty: 1, unit_price: 0, amount: 0 };
-const EMPTY_INVOICE = {
+// A function: the date has to be today's when the form opens, not when the page was loaded.
+const emptyInvoice = () => ({
   ticket_id: null, client_id: null, client_name: "", client_email: "", client_address: "",
   status: "Draft", issue_date: localDay(new Date()),
   due_date: "", notes: "", tax_rate: 0, lines: [{ ...EMPTY_LINE }],
-};
+});
 
 function fmt(n) { return Number(n || 0).toFixed(2); }
 function fmtDate(d) { return d ? new Date(d + "T00:00:00").toLocaleDateString() : "—"; }
@@ -109,7 +110,7 @@ function PaymentsPanel({ invoice, showToast, onRefresh, isAdmin = false }) {
       showToast("Payment removed.", "ok");
       await load();
       onRefresh();
-    } catch { showToast("Failed to remove payment.", "err"); }
+    } catch (err) { showToast(err?.response?.data?.detail || "Failed to remove payment.", "err"); }
   };
 
   const paid = payments.reduce((s, p) => s + Number(p.amount), 0);
@@ -206,7 +207,7 @@ function PaymentsPanel({ invoice, showToast, onRefresh, isAdmin = false }) {
 }
 
 // ─── Send email modal ─────────────────────────────────────────────────────────
-function SendEmailModal({ invoice, showToast, onClose }) {
+function SendEmailModal({ invoice, showToast, onClose, onSent }) {
   const [to, setTo]         = useState(invoice.client_email || "");
   const [message, setMsg]   = useState("");
   const [sending, setSending] = useState(false);
@@ -217,6 +218,7 @@ function SendEmailModal({ invoice, showToast, onClose }) {
     try {
       await sendInvoiceEmail(invoice.id, { to, message });
       showToast("Invoice sent.", "ok");
+      onSent?.();
       onClose();
     } catch (err) {
       const detail = err?.response?.data?.detail;
@@ -249,7 +251,7 @@ function SendEmailModal({ invoice, showToast, onClose }) {
 }
 
 // ─── Ticket picker panel ─────────────────────────────────────────────────────
-function TicketPickerPanel({ invoice, showToast, onInvoiceUpdated, isAdmin = false }) {
+function TicketPickerPanel({ invoice, showToast, onInvoiceUpdated, whenSaved, isAdmin = false }) {
   const [unbilled, setUnbilled]   = useState(null);   // null = loading
   const [selected, setSelected]   = useState(new Set());
   const [adding, setAdding]       = useState(false);
@@ -290,7 +292,7 @@ function TicketPickerPanel({ invoice, showToast, onInvoiceUpdated, isAdmin = fal
       onInvoiceUpdated(updated);
       await load();
       showToast("Ticket removed from invoice.", "ok");
-    } catch { showToast("Failed to remove ticket.", "err"); }
+    } catch (err) { showToast(err?.response?.data?.detail || "Failed to remove ticket.", "err"); }
   };
 
   const handleMarkPaid = async () => {
@@ -342,7 +344,7 @@ function TicketPickerPanel({ invoice, showToast, onInvoiceUpdated, isAdmin = fal
                       <span className="dispatch-pill" style={{ ...bc, borderRadius: 20, padding: "2px 10px", fontSize: 11, fontWeight: 700 }}>{t.billing_status}</span>
                     </td>
                     <td style={{ ...rowStyle, textAlign: "right" }}>
-                      <button onClick={() => handleDetach(t.id)}
+                      <button onClick={() => whenSaved(() => handleDetach(t.id))}
                         style={{ background: "none", border: "none", color: brand.danger, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>Remove</button>
                     </td>
                   </tr>
@@ -352,7 +354,7 @@ function TicketPickerPanel({ invoice, showToast, onInvoiceUpdated, isAdmin = fal
           </table>
           {isAdmin && (
             <div style={{ marginTop: 10 }}>
-              <Btn small variant="success" onClick={handleMarkPaid}>✓ Mark All Tickets Paid</Btn>
+              <Btn small variant="success" onClick={() => whenSaved(handleMarkPaid)}>✓ Mark All Tickets Paid</Btn>
             </div>
           )}
         </div>
@@ -391,7 +393,7 @@ function TicketPickerPanel({ invoice, showToast, onInvoiceUpdated, isAdmin = fal
             </tbody>
           </table>
           <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 12 }}>
-            <Btn small variant="primary" onClick={handleAdd} disabled={!selected.size || adding}>
+            <Btn small variant="primary" onClick={() => whenSaved(handleAdd)} disabled={!selected.size || adding}>
               {adding ? "Adding…" : `+ Add ${selected.size || ""} Selected`}
             </Btn>
             {selected.size > 0 && (
@@ -466,8 +468,8 @@ function NewInvoiceTicketPicker({ clientId, clientName, selected, onToggle }) {
 export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, showToast, onRefresh, isAdmin = false }) {
   const isNew = !invoice;
   const [form, setForm] = useState(() => {
-    if (prefill) return { ...EMPTY_INVOICE, ...prefill, _draft: undefined };
-    if (!invoice) return { ...EMPTY_INVOICE };
+    if (prefill) return { ...emptyInvoice(), ...prefill, _draft: undefined };
+    if (!invoice) return emptyInvoice();
     return {
       ticket_id: invoice.ticket_id ?? null,
       client_id: invoice.client_id ?? null,
@@ -482,6 +484,14 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
       lines: invoice.lines.length ? invoice.lines.map(l => ({ description: l.description, qty: l.qty, unit_price: l.unit_price, amount: l.amount })) : [{ ...EMPTY_LINE }],
     };
   });
+  // The form as last loaded from or saved on the server. Actions that work with the saved document (PDF, email,
+  // status, tickets) wait until the edits are saved: they would use old values, or throw the edits away.
+  const [baseline, setBaseline] = useState(form);
+  const dirty = JSON.stringify(form) !== JSON.stringify(baseline);
+  const whenSaved = (action) => {
+    if (dirty) { showToast("You have unsaved changes. Save them first.", "err"); return undefined; }
+    return action();
+  };
   const [saving, setSaving]             = useState(false);
   const [showEmail, setShowEmail]       = useState(false);
   const [liveInvoice, setLive]          = useState(invoice);
@@ -490,6 +500,10 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
   const [clientSearch, setClientSearch] = useState("");
 
   const up = (k, v) => setForm(p => ({ ...p, [k]: v }));
+
+  // Tickets ticked for one client must not end up on another client's invoice.
+  const ticketsOf = form.client_id || form.client_name;
+  useEffect(() => { setStagedTickets(new Set()); }, [ticketsOf]);
 
   const pickClient = (id) => {
     const c = clients.find(c => c.id === Number(id));
@@ -523,7 +537,7 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
         const updated = { ...l, [k]: raw };
         const qty = k === "qty" ? Number(raw) : Number(updated.qty);
         const up2 = k === "unit_price" ? Number(raw) : Number(updated.unit_price);
-        updated.amount = parseFloat((qty * up2).toFixed(2));
+        updated.amount = lineAmount(qty, up2);
         return updated;
       });
       return { ...p, lines };
@@ -534,7 +548,7 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
   const removeLine = (i) => setForm(p => ({ ...p, lines: p.lines.filter((_, idx) => idx !== i) }));
 
   const subtotal = form.lines.reduce((s, l) => s + Number(l.amount || 0), 0);
-  const taxAmount = subtotal * Number(form.tax_rate || 0);
+  const taxAmount = taxOn(subtotal, form.tax_rate);
   const total = subtotal + taxAmount;
 
   const handleSubmit = async (e) => {
@@ -551,15 +565,17 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
       // Attach any staged tickets selected during new-invoice creation. The invoice
       // already exists at this point, so a ticket failure must not report the whole
       // save as failed — surface the ticket reason but still complete the save.
+      let attachError = null;
       if (isNew && stagedTickets.size > 0) {
         try {
           saved = await attachTickets(saved.id, [...stagedTickets]);
         } catch (attachErr) {
-          showToast(attachErr?.response?.data?.detail || "Invoice saved, but some tickets could not be attached.", "err");
+          const detail = attachErr?.response?.data?.detail;
+          attachError = `Invoice ${saved.id} was created, but without the tickets: ${typeof detail === "string" ? detail : "they could not be attached."}`;
         }
       }
       setLive(saved);
-      onSave(saved);
+      onSave(saved, { attachError });
     } catch (err) {
       const detail = err?.response?.data?.detail;
       showToast(typeof detail === "string" ? detail : "Failed to save invoice.", "err");
@@ -569,14 +585,25 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
 
   const refreshLive = async () => {
     if (!invoice?.id) return;
-    try { setLive(await getInvoice(invoice.id)); } catch {}
+    try {
+      const fresh = await getInvoice(invoice.id);
+      setLive(fresh);
+      // Sending and payments change the status on the server. Without this, the next Save would put the old one back.
+      if (fresh.status !== baseline.status) {
+        setForm(p => ({ ...p, status: fresh.status }));
+        setBaseline(p => ({ ...p, status: fresh.status }));
+      }
+    } catch { showToast("Could not reload the invoice.", "err"); }
   };
 
   const handleInvoiceUpdated = (updated) => {
     setLive(updated);
     // Re-sync what adding or removing a ticket can change: the lines, the status (a Paid invoice with a new
     // ticket goes back to Sent) and the ticket it was created from. Saving would otherwise write old values back.
-    setForm(p => ({ ...p, status: updated.status, ticket_id: updated.ticket_id ?? null, lines: updated.lines.map(l => ({ description: l.description, qty: l.qty, unit_price: l.unit_price, amount: l.amount })) }));
+    // Only reached without unsaved edits (whenSaved), so nothing typed is replaced.
+    const next = { ...form, status: updated.status, ticket_id: updated.ticket_id ?? null, lines: updated.lines.map(l => ({ description: l.description, qty: l.qty, unit_price: l.unit_price, amount: l.amount })) };
+    setForm(next);
+    setBaseline(next);
     setTicketRefresh(n => n + 1);
   };
 
@@ -587,6 +614,7 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
           invoice={liveInvoice}
           showToast={showToast}
           onClose={() => setShowEmail(false)}
+          onSent={refreshLive}
         />
       )}
       <form onSubmit={handleSubmit}>
@@ -605,8 +633,8 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
             {!isNew && (
               <>
-                <Btn variant="ghost" small onClick={() => openPdfWithAuth(invoicePdfUrl(invoice.id))}>⬇ PDF</Btn>
-                <Btn variant="secondary" small onClick={() => setShowEmail(true)}>✉ Send</Btn>
+                <Btn variant="ghost" small onClick={() => whenSaved(() => openPdfWithAuth(invoicePdfUrl(invoice.id)))}>⬇ PDF</Btn>
+                <Btn variant="secondary" small onClick={() => whenSaved(() => setShowEmail(true))}>✉ Send</Btn>
               </>
             )}
             <Btn variant="ghost" onClick={onCancel}>Cancel</Btn>
@@ -788,6 +816,7 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
           invoice={liveInvoice}
           showToast={showToast}
           onInvoiceUpdated={handleInvoiceUpdated}
+          whenSaved={whenSaved}
           isAdmin={isAdmin}
         />
       )}
@@ -815,9 +844,15 @@ export function InvoiceEditorRoute({ showToast, prefill = null, onDraftConsumed,
       .finally(() => setLoading(false));
   }, [invoiceId, isNew]);
 
-  const handleSave = () => {
-    showToast(isNew ? "Invoice created." : "Invoice updated.", "ok");
+  const handleSave = (saved, { attachError } = {}) => {
     if (isNew && onDraftConsumed) onDraftConsumed();
+    if (attachError) {
+      // Open the new invoice, where the tickets can be added again.
+      showToast(attachError, "err");
+      navigate(`/invoices/${saved.id}`);
+      return;
+    }
+    showToast(isNew ? "Invoice created." : "Invoice updated.", "ok");
     navigate("/invoices");
   };
 
@@ -826,10 +861,12 @@ export function InvoiceEditorRoute({ showToast, prefill = null, onDraftConsumed,
     navigate("/invoices");
   };
 
-  if (loading) return <div style={{ color: brand.muted, padding: "60px 0", textAlign: "center" }}>Loading…</div>;
+  // The second check: going from "new" to an invoice keeps this component, and its data is not there yet.
+  if (loading || (!isNew && invoice?.id !== invoiceId)) return <div style={{ color: brand.muted, padding: "60px 0", textAlign: "center" }}>Loading…</div>;
 
   return (
     <InvoiceEditor
+      key={invoiceId || "new"}
       invoice={isNew ? null : invoice}
       prefill={isNew ? prefill : null}
       clients={clients}
@@ -874,7 +911,7 @@ function InvoiceListTab({ showToast, isAdmin = false }) {
       await deleteInvoice(id);
       showToast("Invoice deleted.", "ok");
       load();
-    } catch { showToast("Failed to delete invoice.", "err"); }
+    } catch (err) { showToast(err?.response?.data?.detail || "Failed to delete invoice.", "err"); }
   };
 
   const cell = { padding: "12px 14px", borderBottom: `1px solid ${brand.border}`, verticalAlign: "middle" };
@@ -985,9 +1022,16 @@ function RecurringInvoicesTab({ showToast, clients = [] }) {
   useEffect(() => { load(); }, [load]);
 
   const handleSave = async () => {
+    // Empty rows are left out; a row with an amount but no text would vanish from every invoice.
+    const lines = editing.lines.filter(l => l.description.trim());
+    if (editing.lines.some(l => !l.description.trim() && Number(l.qty) * Number(l.unit_price))) {
+      showToast("Every line with an amount needs a description.", "err");
+      return;
+    }
+    if (lines.length === 0) { showToast("Add at least one line.", "err"); return; }
     setSaving(true);
     try {
-      const payload = { ...editing, lines: editing.lines.filter(l => l.description.trim()) };
+      const payload = { ...editing, lines };
       if (editing.id) {
         await updateRecurringInvoice(editing.id, payload);
       } else {

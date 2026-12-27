@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { fmt, esc, calcServiceTotal, calcHourTotal, calcMaterialsTotal, invoiceLinesFromTicket } from '../helpers.js'
+import { fmt, esc, calcServiceTotal, calcHourTotal, calcMaterialsTotal, invoiceLinesFromTicket, lineAmount, taxOn } from '../helpers.js'
 
 // ─── fmt ─────────────────────────────────────────────────────────────────────
 describe('fmt', () => {
@@ -108,3 +108,20 @@ describe('invoiceLinesFromTicket', () => {
     expect(line.description).toHaveLength(500)
   })
 })
+
+test("amounts are rounded like the server does it: half a cent goes up", () => {
+  expect(taxOn(100, 0.14975)).toBe(14.98);
+  expect(taxOn(60, 0.14975)).toBe(8.99);
+  expect(taxOn(300, "0.14975")).toBe(44.93);
+  expect(taxOn(0, 0.13)).toBe(0);
+  expect(taxOn(-100, 0.14975)).toBe(-14.98);
+  expect(lineAmount("1.5", "0.33")).toBe(0.5);
+  expect(lineAmount(3, 19.99)).toBe(59.97);
+  expect(lineAmount("", 5)).toBe(0);
+});
+
+test("a timer row without a date still gives a readable invoice line", () => {
+  const t = { id: "TKT-1", services: [], materialsUsed: [],
+    hourLogs: [{ hours: "1", rate: 85, description: "", startedAt: "2026-07-01T15:00:00Z" }] };
+  expect(invoiceLinesFromTicket(t, null)[0].description).toBe("[TKT-1] Labour 2026-07-01");
+});

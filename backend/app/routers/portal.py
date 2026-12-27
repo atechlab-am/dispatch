@@ -1,5 +1,5 @@
 """Client portal — auth + read-only ticket/invoice access for client accounts."""
-from datetime import datetime, date, timezone
+from datetime import datetime, date, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -8,21 +8,22 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..timeutil import UtcDatetime
+from ..timeutil import UtcDatetime, as_utc
 from ..database import get_db
-from ..ratelimit import limiter
+from ..ratelimit import client_ip, limiter
 from ..models.models import (
     Client, ClientPortalUser, PortalRefreshToken,
     Ticket, TicketStatus, Invoice, InvoiceStatus,
 )
 from ..notifications import create_notification
-from ..schemas import TokenOut, RefreshIn
+from ..schemas import LogoutIn, TokenOut, RefreshIn
 from ..security import (
     hash_password, verify_password,
     create_portal_access_token, create_refresh_token, hash_token,
-    get_portal_user, get_current_user, require_admin, revoke_access_tokens,
+    get_portal_account, get_portal_user, get_current_user, require_admin, revoke_access_tokens,
 )
 from ..models.models import User
+from .auth import LOGIN_LOCKOUT_MINUTES, MAX_LOGIN_ATTEMPTS, _notify_admins_of_lockout
 
 router = APIRouter(prefix="/portal", tags=["portal"])
 _limiter = limiter  # shared instance (kept under this name; tests reset it)
@@ -171,12 +172,27 @@ def portal_login(request: Request, body: PortalLoginIn, db: Session = Depends(ge
         q = q.filter(ClientPortalUser.client_id.in_(client_id_filter))
     pu = q.first()
 
-    if not pu:
+    # Same lock as staff accounts, and like there a locked account answers exactly like a wrong password.
+    now = datetime.now(timezone.utc)
+    if not pu or (pu.login_locked_until is not None and as_utc(pu.login_locked_until) > now):
         verify_password(body.password, _DUMMY_HASH)   # keep timing close to a real wrong-password check
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
     if not verify_password(body.password, pu.password_hash):
+        account = db.query(ClientPortalUser).filter(ClientPortalUser.id == pu.id)
+        account.update({ClientPortalUser.login_failed_attempts: ClientPortalUser.login_failed_attempts + 1},
+                       synchronize_session=False)
+        db.flush()
+        db.refresh(pu)
+        if pu.login_failed_attempts >= MAX_LOGIN_ATTEMPTS:
+            account.update({ClientPortalUser.login_failed_attempts: 0,
+                            ClientPortalUser.login_locked_until: now + timedelta(minutes=LOGIN_LOCKOUT_MINUTES)},
+                           synchronize_session=False)
+            _notify_admins_of_lockout(db, pu, "the client portal", LOGIN_LOCKOUT_MINUTES, client_ip(request))
+        db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
 
+    pu.login_failed_attempts = 0
+    pu.login_locked_until = None
     access = create_portal_access_token(pu.id)
     raw_refresh, expires_at = create_refresh_token(pu.id)
     db.add(PortalRefreshToken(
@@ -226,16 +242,20 @@ def portal_refresh(request: Request, body: RefreshIn, db: Session = Depends(get_
 
 @router.post("/auth/logout")
 def portal_logout(
-    pu: ClientPortalUser = Depends(get_portal_user),
+    body: Optional[LogoutIn] = None,
+    pu: ClientPortalUser = Depends(get_portal_account),
     db: Session = Depends(get_db),
 ):
-    db.query(PortalRefreshToken).filter(PortalRefreshToken.portal_user_id == pu.id).delete()
+    tokens = db.query(PortalRefreshToken).filter(PortalRefreshToken.portal_user_id == pu.id)
+    if body and body.refresh_token:   # this device only
+        tokens = tokens.filter(PortalRefreshToken.token_hash == hash_token(body.refresh_token))
+    tokens.delete()
     db.commit()
     return {"ok": True}
 
 
 @router.get("/auth/me", response_model=PortalUserOut)
-def portal_me(pu: ClientPortalUser = Depends(get_portal_user), db: Session = Depends(get_db)):
+def portal_me(pu: ClientPortalUser = Depends(get_portal_account), db: Session = Depends(get_db)):
     out = PortalUserOut.model_validate(pu)
     out.portal_slugs = _group_slugs(db, _company_client_ids(db, pu))
     return out
@@ -244,7 +264,7 @@ def portal_me(pu: ClientPortalUser = Depends(get_portal_user), db: Session = Dep
 @router.post("/auth/change-password", response_model=PortalUserOut)
 def portal_change_password(
     body: PortalChangePasswordIn,
-    pu: ClientPortalUser = Depends(get_portal_user),
+    pu: ClientPortalUser = Depends(get_portal_account),
     db: Session = Depends(get_db),
 ):
     if not verify_password(body.current_password, pu.password_hash):
@@ -337,7 +357,7 @@ def portal_create_ticket(
     pu: ClientPortalUser = Depends(get_portal_user),
     db: Session = Depends(get_db),
 ):
-    from ..routers.tickets import _make_ticket_id, _sla_deadlines
+    from ..routers.tickets import _make_ticket_id, _sla_deadlines, _client_sla_tier
     from ..models.models import TicketType, TicketPriority, ClientType, TravelFee
 
     ticket_type = body.ticket_type if body.ticket_type in VALID_TYPES else "Incident"
@@ -356,7 +376,8 @@ def portal_create_ticket(
         primary = contact_rec
 
     now = datetime.now(timezone.utc)
-    response_due, resolution_due = _sla_deadlines(priority, now)
+    response_due, resolution_due = _sla_deadlines(
+        priority, now, _client_sla_tier(db, pu.client_id) or _client_sla_tier(db, primary.id if primary else None))
 
     from ..models.models import User as StaffUser, UserRole
     admin = db.query(StaffUser).filter(StaffUser.role == UserRole.admin, StaffUser.active == True).first()
@@ -563,7 +584,7 @@ def create_portal_account(
 ):
     if not db.query(Client).filter(Client.id == body.client_id).first():
         raise HTTPException(status_code=404, detail="Client not found")
-    if db.query(ClientPortalUser).filter(ClientPortalUser.email == body.email).first():
+    if db.query(ClientPortalUser).filter(func.lower(ClientPortalUser.email) == body.email.lower()).first():
         raise HTTPException(status_code=409, detail="Email already registered")
 
     pu = ClientPortalUser(
@@ -595,7 +616,7 @@ def update_portal_account(
         pu.name = body.name
     if body.email is not None:
         existing = db.query(ClientPortalUser).filter(
-            ClientPortalUser.email == body.email,
+            func.lower(ClientPortalUser.email) == body.email.lower(),
             ClientPortalUser.id != account_id,
         ).first()
         if existing:
@@ -603,6 +624,7 @@ def update_portal_account(
         pu.email = body.email
     if body.password is not None:
         pu.password_hash = hash_password(body.password)
+        pu.login_failed_attempts, pu.login_locked_until = 0, None
         pu.must_change_password = True  # force re-change after admin resets password
         db.query(PortalRefreshToken).filter(PortalRefreshToken.portal_user_id == pu.id).delete()
         revoke_access_tokens(db, ClientPortalUser, pu.id)

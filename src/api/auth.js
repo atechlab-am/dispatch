@@ -6,8 +6,9 @@ export const login = (email, password) =>
 export const verifyLogin2fa = (loginToken, code) =>
   client.post("/auth/login/2fa", { login_token: loginToken, code }).then((r) => r.data);
 
+// Ends this session only: other devices and browsers stay signed in.
 export const logout = () =>
-  client.post("/auth/logout").catch(() => {});
+  client.post("/auth/logout", {}, { withRefreshToken: true }).catch(() => {});
 
 export const me = () =>
   client.get("/auth/me").then((r) => r.data);

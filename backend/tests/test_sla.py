@@ -29,41 +29,59 @@ SLA_HOURS = {
 
 # ── Unit tests for business-hours helper ─────────────────────────────────────
 
-def test_add_business_hours_midweek():
+@pytest.fixture()
+def utc_office(monkeypatch):
+    from app import config
+    monkeypatch.setattr(config, "APP_TIMEZONE", "UTC")
+
+
+def test_weekend_is_counted_in_the_office_time_zone():
+    """Friday 20:00 in Toronto is already Saturday in UTC, but 4 working hours are left before the weekend."""
+    start = datetime(2026, 7, 4, 0, 0, tzinfo=timezone.utc)
+    assert _add_business_hours(start, 3) == start + timedelta(hours=3)
+    assert _add_business_hours(start, 8) == datetime(2026, 7, 6, 8, 0, tzinfo=timezone.utc)   # Monday 04:00 in Toronto
+
+
+def test_weekend_with_a_clock_change():
+    start = datetime(2026, 3, 7, 3, 0, tzinfo=timezone.utc)   # Friday 22:00 EST; clocks move on Sunday
+    assert _add_business_hours(start, 4) == datetime(2026, 3, 9, 6, 0, tzinfo=timezone.utc)   # Monday 02:00 EDT
+
+
+def test_add_business_hours_midweek(utc_office):
     # Wednesday 10:00 + 4h = Wednesday 14:00 (no weekend involved)
     start = datetime(2026, 7, 1, 10, 0, tzinfo=timezone.utc)  # Wednesday
     result = _add_business_hours(start, 4)
     assert result == datetime(2026, 7, 1, 14, 0, tzinfo=timezone.utc)
 
 
-def test_add_business_hours_skips_weekend():
+def test_add_business_hours_skips_weekend(utc_office):
     # Friday 22:00 + 4h: 2h takes us to Saturday 00:00, remaining 2h resumes Monday 02:00
     start = datetime(2026, 7, 3, 22, 0, tzinfo=timezone.utc)  # Friday
     result = _add_business_hours(start, 4)
     assert result == datetime(2026, 7, 6, 2, 0, tzinfo=timezone.utc)  # Monday
 
 
-def test_add_business_hours_starts_on_saturday():
+def test_add_business_hours_starts_on_saturday(utc_office):
     # Saturday 12:00 — should jump to Monday 00:00 before counting hours
     start = datetime(2026, 7, 4, 12, 0, tzinfo=timezone.utc)  # Saturday
     result = _add_business_hours(start, 8)
     assert result == datetime(2026, 7, 6, 8, 0, tzinfo=timezone.utc)  # Monday 08:00
 
 
-def test_add_business_hours_starts_on_sunday():
+def test_add_business_hours_starts_on_sunday(utc_office):
     start = datetime(2026, 7, 5, 6, 0, tzinfo=timezone.utc)  # Sunday
     result = _add_business_hours(start, 1)
     assert result == datetime(2026, 7, 6, 1, 0, tzinfo=timezone.utc)  # Monday 01:00
 
 
-def test_add_business_hours_spans_multiple_weekends():
+def test_add_business_hours_spans_multiple_weekends(utc_office):
     # Monday 00:00 + 72h business hours = Thursday 00:00 (3 full weekdays)
     start = datetime(2026, 7, 6, 0, 0, tzinfo=timezone.utc)  # Monday
     result = _add_business_hours(start, 72)
     assert result == datetime(2026, 7, 9, 0, 0, tzinfo=timezone.utc)  # Thursday
 
 
-def test_sla_urgent_ignores_weekend():
+def test_sla_urgent_ignores_weekend(utc_office):
     # Urgent always uses wall-clock time
     # Friday 23:00 + 1h response = Saturday 00:00
     start = datetime(2026, 7, 3, 23, 0, tzinfo=timezone.utc)  # Friday
@@ -72,7 +90,7 @@ def test_sla_urgent_ignores_weekend():
     assert resolution_due == start + timedelta(hours=4)
 
 
-def test_sla_high_skips_weekend():
+def test_sla_high_skips_weekend(utc_office):
     # Friday 22:00, High = 4h response, 8h resolution
     # 4h response: 2h to Saturday + 2h Monday = Monday 02:00
     # 8h resolution: 2h to Saturday + 6h Monday = Monday 06:00
@@ -82,7 +100,7 @@ def test_sla_high_skips_weekend():
     assert resolution_due == datetime(2026, 7, 6, 6, 0, tzinfo=timezone.utc)
 
 
-def test_sla_low_skips_weekend():
+def test_sla_low_skips_weekend(utc_office):
     # Monday 00:00, Low = 24h response, 72h resolution — all business days
     start = datetime(2026, 7, 6, 0, 0, tzinfo=timezone.utc)  # Monday
     response_due, resolution_due = _sla_deadlines("Low", start)

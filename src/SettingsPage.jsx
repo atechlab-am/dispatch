@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, Fragment } from "react";
 import { listUsers, createUser, updateUser, deactivateUser, changeOwnPassword } from "./api/users.js";
+import { getSetupStatus } from "./api/setup.js";
 import { listPortalAccounts, createPortalAccount, updatePortalAccount, deletePortalAccount } from "./api/portal.js";
 import { listClients } from "./api/clients.js";
 import { listCannedResponses, createCannedResponse, updateCannedResponse, deleteCannedResponse } from "./api/cannedResponses.js";
@@ -159,6 +160,15 @@ function UserRow({ user, currentUserId, onUpdated, onDeactivated, showToast }) {
     }
   };
 
+  const handleActivate = async () => {
+    try {
+      onUpdated(await updateUser(user.id, { name: user.name, email: user.email, role: user.role, active: true, password: "" }));
+      showToast("User activated. They can sign in again.", "ok");
+    } catch (err) {
+      showToast(err.response?.data?.detail ?? "Failed to activate user.", "err");
+    }
+  };
+
   const isSelf = user.id === currentUserId;
 
   const roleBadge = (role) => {
@@ -220,6 +230,7 @@ function UserRow({ user, currentUserId, onUpdated, onDeactivated, showToast }) {
           {!isSelf && user.active && (
             <Btn onClick={handleDeactivate} variant="danger" small>Deactivate</Btn>
           )}
+          {!user.active && <Btn onClick={handleActivate} variant="ghost" small>Activate</Btn>}
         </div>
       </td>
     </tr>
@@ -1003,9 +1014,14 @@ function BackupTab({ showToast }) {
     setRestoring(true);
     try {
       await restoreBackup(restoreTarget.filename, restorePassword);
-      showToast?.("Restoring — the app will be briefly unavailable and reload shortly.", "ok");
-      setRestoreTarget(null);
+      showToast?.("Backup restored. The app restarts and this page reloads by itself.", "ok");
       setRestorePassword("");
+      // The answer comes just before the server restarts, so give it time to go down before asking.
+      await new Promise(r => setTimeout(r, 8000));
+      for (let i = 0; i < 60 && !(await getSetupStatus().then(() => true, () => false)); i++) {
+        await new Promise(r => setTimeout(r, 3000));
+      }
+      window.location.reload();
     } catch (err) {
       showToast?.(err?.response?.data?.detail || "Failed to restore backup.", "err");
       setRestoring(false);

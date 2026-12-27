@@ -285,7 +285,7 @@ $backendDir = Join-Path $repoDir "backend"
 # looking for .env — not from the process's cwd — so it finds the repo-root
 # .env correctly even with AppDirectory set to backend\ below. Verified
 # directly (not just assumed) before relying on it here.
-& $nssm install DispatchBackend $pythonExe "-m gunicorn app.main:app -k uvicorn.workers.UvicornWorker --workers 2 --bind 0.0.0.0:8000"
+& $nssm install DispatchBackend $pythonExe "-m gunicorn app.main:app -k uvicorn.workers.UvicornWorker --workers 2 --bind 127.0.0.1:8000"
 & $nssm set DispatchBackend AppDirectory $backendDir
 & $nssm set DispatchBackend AppExit Default Restart
 & $nssm set DispatchBackend AppRestartDelay 3000

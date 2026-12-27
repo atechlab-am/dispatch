@@ -559,6 +559,8 @@ async def import_leads_csv(
         if not row_error and row.get("value_estimate"):
             try:
                 value_estimate = float(row["value_estimate"].lstrip("$").replace(",", ""))
+                if not abs(value_estimate) < 1e10:   # also refuses nan and inf
+                    raise ValueError
             except ValueError:
                 row_error = f"Invalid value_estimate: {row['value_estimate']!r}"
 
@@ -592,6 +594,11 @@ async def import_leads_csv(
             value_estimate=value_estimate, date_contacted=date_contacted, follow_up_date=follow_up_date,
             notes=row.get("notes", ""),
         )
+        too_long = [k for k, v in lead_fields.items() if isinstance(v, str) and k in columns
+                    and (limit := getattr(Lead.__table__.c[k].type, "length", None)) and len(v) > limit]
+        if too_long:
+            errors.append({"row": row_num, "error": "Text too long: " + ", ".join(too_long)})
+            continue
 
         if existing_lead is not None:
             # A column that is not in the file says nothing about the lead: leave that field alone.

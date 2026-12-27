@@ -20,8 +20,16 @@ CMD ["python3", "-m", "pytest", "tests/", "-v"]
 FROM base AS production
 
 # postgresql-client provides pg_dump/pg_restore, used by the backup feature.
+# pg_dump refuses a server newer than itself. PG_CLIENT_MAJOR (set by upgrade-postgres.sh) installs that
+# version from postgresql.org; empty means Debian's own, which covers PostgreSQL 17 and older.
 # gosu lets the entrypoint drop from root to the app user after fixing volume ownership.
-RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client gosu \
+ARG PG_CLIENT_MAJOR=""
+RUN apt-get update \
+    && if [ -n "$PG_CLIENT_MAJOR" ]; then \
+         apt-get install -y --no-install-recommends ca-certificates postgresql-common \
+         && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y; \
+       fi \
+    && apt-get install -y --no-install-recommends "postgresql-client${PG_CLIENT_MAJOR:+-$PG_CLIENT_MAJOR}" gosu \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/requirements.txt .

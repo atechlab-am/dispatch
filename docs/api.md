@@ -99,6 +99,14 @@ tickets = s.get("https://dispatch.example.com/api/tickets", params={"status": "A
 `GET /api/openapi.json` returns the OpenAPI description of the whole API (any key scope, or a signed-in
 user). Most HTTP clients, code generators and AI tools can read it directly.
 
+### Good to know
+
+- `GET /api/users/names` gives the id, name and active state of all staff to every role. `GET /api/users` (with
+  email addresses and roles) is for admins.
+- `PUT /api/clients/{id}` with a different `company` moves only that person. Add `"rename_company": true` to rename
+  the company for all its contacts.
+- Amounts are rounded to 2 decimals on the way in; `NaN` and infinity are refused.
+
 ### Errors
 
 | Status | Meaning |

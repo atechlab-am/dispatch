@@ -131,7 +131,7 @@ function StatementModal({ client, showToast, onClose }) {
 // ─── Add Business form ────────────────────────────────────────────────────────
 // Creates the primary business record (company-level info only).
 
-function AddBusinessForm({ onAdd, onCancel }) {
+function AddBusinessForm({ onAdd, onCancel, showToast }) {
   const [form, setForm] = useState({ company: "", email: "", phone: "", address: "", notes: "", slug: "" });
   const [saving, setSaving] = useState(false);
   const up = (k, v) => setForm(p => ({ ...p, [k]: v }));
@@ -152,7 +152,7 @@ function AddBusinessForm({ onAdd, onCancel }) {
         slug: form.slug || null,
       });
       onAdd(record);
-    } catch { /* caller handles toast */ }
+    } catch (err) { showToast?.(err.response?.data?.detail || "Failed to create the business.", "err"); }
     finally { setSaving(false); }
   }
 
@@ -203,8 +203,10 @@ function EditBusinessForm({ primary, onSaved, onCancel, showToast, showSlaTiers 
     if (!form.company.trim()) return;
     setSaving(true);
     try {
+      // The company's first record can be a person. Their name stays; only a record named after the company follows it.
+      const namedAfterCompany = !primary.company || primary.name === primary.company;
       const updated = await updateClient(primary.id, {
-        name: form.company.trim(),
+        name: namedAfterCompany ? form.company.trim() : primary.name,
         email: form.email,
         phone: form.phone,
         address: form.address,
@@ -213,6 +215,7 @@ function EditBusinessForm({ primary, onSaved, onCancel, showToast, showSlaTiers 
         company: form.company.trim(),
         slug: form.slug || null,
         sla_tier: form.sla_tier || null,
+        rename_company: true,   // the other contacts of the company move along
       });
       onSaved(updated);
       showToast("Business updated.", "ok");
@@ -257,7 +260,7 @@ function EditBusinessForm({ primary, onSaved, onCancel, showToast, showSlaTiers 
 
 // ─── Add Contact form ─────────────────────────────────────────────────────────
 
-function AddContactForm({ companies, preselectedCompany, onAdd, onCancel }) {
+function AddContactForm({ companies, preselectedCompany, onAdd, onCancel, showToast }) {
   const [form, setForm] = useState({
     name: "", email: "", phone: "",
     client_type: preselectedCompany ? "business" : "residential",
@@ -282,7 +285,7 @@ function AddContactForm({ companies, preselectedCompany, onAdd, onCancel }) {
         slug: null,
       });
       onAdd(contact);
-    } catch { /* caller handles toast */ }
+    } catch (err) { showToast?.(err.response?.data?.detail || "Failed to add the contact.", "err"); }
     finally { setSaving(false); }
   }
 
@@ -597,7 +600,10 @@ export function ClientDetailPage({ showToast, features, isAdmin }) {
         <>
           <EditBusinessForm
             primary={client}
-            onSaved={updated => { setClient(updated); showToast?.("Business updated.", "ok"); }}
+            onSaved={updated => {
+              setContacts(p => p.map(c => ({ ...c, company: updated.company })));
+              setClient(updated);
+            }}
             onCancel={() => {}}
             showToast={showToast}
             showSlaTiers={showSlaTiers}
@@ -635,6 +641,7 @@ export function ClientDetailPage({ showToast, features, isAdmin }) {
                 preselectedCompany={companyLabel}
                 onAdd={c => { setContacts(p => [...p, c].sort((a, b) => a.id - b.id)); setShowAddContact(false); showToast?.("Contact added.", "ok"); }}
                 onCancel={() => setShowAddContact(false)}
+                showToast={showToast}
               />
             </div>
           )}
@@ -775,8 +782,8 @@ export default function ClientsPage({ showToast, features, isAdmin }) {
         </div>
       </div>
 
-      {showAdd === "business" && <AddBusinessForm onAdd={handleAdded} onCancel={() => setShowAdd(null)} />}
-      {showAdd === "contact" && <AddContactForm companies={companies} preselectedCompany={null} onAdd={handleAdded} onCancel={() => setShowAdd(null)} />}
+      {showAdd === "business" && <AddBusinessForm onAdd={handleAdded} onCancel={() => setShowAdd(null)} showToast={showToast} />}
+      {showAdd === "contact" && <AddContactForm companies={companies} preselectedCompany={null} onAdd={handleAdded} onCancel={() => setShowAdd(null)} showToast={showToast} />}
 
       {loading ? (
         <div style={{ color: brand.muted, padding: "60px 0", textAlign: "center" }}>Loading…</div>

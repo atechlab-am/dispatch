@@ -7,6 +7,7 @@ from ..schemas import CommentIn, CommentOut
 from ..security import get_current_user
 from .. import email as mailer
 from ..notifications import create_notification
+from ..sla import mark_answered
 
 router = APIRouter(prefix="/tickets/{ticket_id}/comments", tags=["comments"])
 
@@ -62,6 +63,8 @@ def add_comment(
         is_internal=body.is_internal,
     )
     db.add(comment)
+    if not body.is_internal:
+        mark_answered(ticket)
     db.commit()
     db.refresh(comment)
 

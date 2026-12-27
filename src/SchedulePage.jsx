@@ -46,7 +46,8 @@ export default function SchedulePage({ users = [], showToast }) {
   const [loading, setLoading] = useState(true);
   const gridScrollRef = useRef(null);
 
-  const technicians = users.filter(u => u.role === "technician" || u.role === "admin");
+  // A deactivated account keeps its column while it still has appointments here, so nothing drops out of sight.
+  const technicians = users.filter(u => u.active !== false || appointments.some(a => a.technician_id === u.id));
 
   const rangeStart = view === "day" ? startOfDay(anchor) : startOfWeek(anchor);
   const rangeEnd = new Date(rangeStart);

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models.models import RecurringTicket, User
+from ..refs import check_refs
 from ..schemas import RecurringIn, RecurringOut
 from ..security import get_current_user, require_admin
 
@@ -26,12 +27,13 @@ def create_recurring(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    from ..tasks import next_run_after
+    from ..tasks import plan_first_run
+    check_refs(db, client_id=body.client_id, user_id=body.assigned_to)
     r = RecurringTicket(
         **body.model_dump(),
         created_by=current_user.id,
-        next_run=next_run_after(body.interval, datetime.now(timezone.utc)),
     )
+    plan_first_run(r, datetime.now(timezone.utc))
     db.add(r)
     db.commit()
     db.refresh(r)
@@ -57,13 +59,16 @@ def update_recurring(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    from ..tasks import next_run_after
+    from ..tasks import replan_after_edit
     r = db.query(RecurringTicket).filter(RecurringTicket.id == recurring_id).first()
     if not r:
         raise HTTPException(status_code=404, detail="Not found")
+    check_refs(db, client_id=body.client_id if body.client_id != r.client_id else None,
+               user_id=body.assigned_to if body.assigned_to != r.assigned_to else None)
+    old_interval, was_active = r.interval, r.active
     for field, val in body.model_dump().items():
         setattr(r, field, val)
-    r.next_run = next_run_after(body.interval, datetime.now(timezone.utc))
+    replan_after_edit(r, old_interval=old_interval, was_active=was_active, now=datetime.now(timezone.utc))
     r.consecutive_failures = 0   # an edit is a fix attempt: start counting afresh
     r.last_error = None
     db.commit()

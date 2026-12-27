@@ -26,6 +26,14 @@ export const calcHourTotal = (logs) =>
 export const calcMaterialsTotal = (items) =>
   items.reduce((s, m) => s + (parseFloat(m.qty) || 0) * (parseFloat(m.unitPrice) || 0), 0);
 
+// Money rounded the way the server does it (half a cent goes up). Whole numbers, because 100 * 0.14975
+// is a hair under 14.975 in floating point and would show 14.97.
+const roundDiv = (n, d) => Math.sign(n) * Math.floor((2 * Math.abs(n) + d) / (2 * d));
+export const lineAmount = (qty, price) =>
+  roundDiv(Math.round((Number(qty) || 0) * 100) * Math.round((Number(price) || 0) * 100), 100) / 100;
+export const taxOn = (subtotal, rate) =>
+  roundDiv(Math.round((Number(subtotal) || 0) * 100) * Math.round((Number(rate) || 0) * 100000), 100000) / 100;
+
 // Draft invoice lines for a ticket (editor shape). Mirrors ticket_lines() in backend/app/billing.py.
 // Each description starts with [ticket id] so that removing the ticket from the invoice also removes its lines.
 export const invoiceLinesFromTicket = (t, travel) => {
@@ -40,7 +48,7 @@ export const invoiceLinesFromTicket = (t, travel) => {
   });
   t.hourLogs.forEach((hl) => {
     const hours = parseFloat(hl.hours) || 0;
-    if (hours > 0) add(hl.description || `Labour ${hl.date}`, hours, parseFloat(hl.rate) || 0);
+    if (hours > 0) add(hl.description || `Labour ${hl.date || localDay(hl.startedAt)}`.trim(), hours, parseFloat(hl.rate) || 0);
   });
   t.materialsUsed.forEach((tm) => {
     const qty = parseFloat(tm.qty) || 0;

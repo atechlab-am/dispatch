@@ -17,7 +17,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
 
 from ..timeutil import as_utc, office_zone, office_today
@@ -29,6 +29,7 @@ from ..models.models import (
     TicketStatus, User, Quote, QuoteStatus,
 )
 from ..security import get_current_user, require_admin
+from .invoices import issued
 
 import csv
 import io
@@ -118,8 +119,7 @@ def revenue_report(
     df = _parse_date(date_from)
     dt = _parse_date(date_to)
 
-    # exclude void
-    iq = db.query(Invoice).filter(Invoice.status != "Void")
+    iq = db.query(Invoice).filter(issued())
     if df:
         iq = iq.filter(Invoice.issue_date >= df)
     if dt:
@@ -405,9 +405,10 @@ def ar_aging_report(
         raise HTTPException(status_code=503, detail="This feature is disabled")
     as_of_date = _parse_date(as_of) or office_today()
 
-    invoices = db.query(Invoice).filter(Invoice.status.notin_(["Paid", "Void"])).all()
+    unpaid = and_(issued(), Invoice.status != "Paid")
+    invoices = db.query(Invoice).filter(unpaid).all()
     paid_by_invoice = _paid_by_invoice(
-        db, db.query(Invoice.id).filter(Invoice.status.notin_(["Paid", "Void"])).subquery().select()
+        db, db.query(Invoice.id).filter(unpaid).subquery().select()
     )
 
     bucket_totals = {b: {"label": b, "count": 0, "total": 0.0} for b in AGING_BUCKETS}
@@ -418,10 +419,8 @@ def ar_aging_report(
         balance = round(float(inv.total) - paid_by_invoice.get(inv.id, 0.0), 2)
         if balance <= 0:
             continue
-        if inv.due_date:
-            days_overdue = (as_of_date - inv.due_date).days
-        else:
-            days_overdue = 0
+        # Without a due date it counts from the issue date; otherwise it would stay "Current" for ever.
+        days_overdue = (as_of_date - (inv.due_date or inv.issue_date)).days
         bucket = _aging_bucket(days_overdue)
 
         bucket_totals[bucket]["count"] += 1

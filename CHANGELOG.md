@@ -1,5 +1,64 @@
 # Changelog
 
+## [1.77.0] — 2026-12-27
+
+Second round of fixes from the code review. Migration `0058` runs at the first start.
+
+### Changed — please read
+- **Invoices from a schedule or a quote now get a due date**: 30 days, new setting `INVOICE_DUE_DAYS`.
+- **Draft invoices no longer count** as billed or owed in statements, client totals, the revenue report and the
+  aging report, unless a payment was recorded on them.
+- **SLA**: the clock also stops while a ticket is Resolved or Closed. The response counts as given at the first
+  public staff comment or when the ticket leaves Open. Late answers and late solutions are reported separately.
+- Signing out ends only that session. Other devices stay signed in.
+
+### Fixed — tickets
+- "Export CSV" did nothing.
+- Technicians saw no names: they couldn't assign tickets and their Schedule had no columns.
+- The board had no "On Hold" column, and columns outside the chosen filter looked empty. They now say so, and the
+  status filter can be changed on the board too. "Export" is only shown to admins, who are the only ones allowed to use it.
+- An hour rate of 0 was replaced by the standard rate. A material quantity like 1.5, or an empty one, blocked saving.
+- A service that is not in the price list was dropped on save without a word. The line now says so.
+- Weekends in the SLA were counted in UTC, not in the office time zone. A changed priority or client forgot earlier pauses.
+- Stopping a timer added a line without a date until the page was reloaded.
+- Clients added on the Clients or Leads page were missing from "New Ticket" until a reload.
+
+### Fixed — invoices and quotes
+- Sending an invoice and then saving it put it back to Draft; recording a payment made Save fail.
+- Adding or removing a ticket replaced unsaved line edits. PDF, Send and ticket actions now ask you to save first.
+- Tickets ticked for one client stayed ticked after changing to another client.
+- If tickets could not be added to a new invoice, only "Invoice created" was shown.
+- Recurring lines with an amount but no description were dropped.
+- Two people converting the same quote, or recording a payment, at the same moment could create it twice.
+- The preview of the tax could be 1 cent lower than the saved amount.
+- Removing a ticket from the invoice that was made from it is refused while its lines are still there.
+- Monthly schedules for the 29th-31st drifted to the 28th for good. Editing a schedule moved its next date.
+- New invoices and quotes got the date the page was loaded on, not today's.
+
+### Fixed — clients and portal
+- Editing a business could replace the name of the person on its first record with the company name.
+- Renaming a company left its other contacts, and their portal users, behind under the old name.
+- Changing a portal address removed the client's SLA tier. Errors while creating a client were not shown.
+- Residential clients could not get a portal user.
+
+### Fixed — other
+- A deactivated staff account can be activated again in Settings.
+- The app signed people out when the server was briefly unreachable. Signing out right after typing lost the last edit.
+- Technicians are told when an appointment is moved, cancelled or given to somebody else.
+- Incoming email: a database outage no longer loses the message, a message delivered twice makes one ticket, and the
+  ticket is linked to the client with that address.
+- Backups are uploaded under a temporary name first, so an interrupted one can't be mistaken for a good one, and no
+  longer need room in `/tmp`.
+- `upgrade-postgres.sh` stops the backend before copying the data and installs the matching client tools, without
+  which backups failed after the upgrade. The update scripts build before they stop the app.
+- Reports say so when they can't be loaded. After a restore the page reloads by itself.
+- A click next to the lead window closed it and lost the edits.
+
+### Security
+- The client portal enforces the first password change on the server, and locks an account for 15 minutes after 10
+  wrong passwords.
+- The bare-metal installer binds the backend to this machine only.
+
 ## [1.76.2] — 2026-12-27
 
 ### Fixed — tickets

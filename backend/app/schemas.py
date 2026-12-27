@@ -1,8 +1,19 @@
 from datetime import datetime, date
-from typing import Optional
-from pydantic import BaseModel, EmailStr, Field
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Annotated, Optional
+from pydantic import AfterValidator, BaseModel, EmailStr, Field
 from .timeutil import UtcDatetime
 from .models.models import TicketType, TicketStatus, TicketPriority, ClientType, TravelFee, WorkLocation, ServiceLineType, UserRole, RecurringInterval
+
+
+def _two_decimals(value: float) -> float:
+    return float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+# The database keeps two decimals. Rounding on the way in means totals are computed from what is stored,
+# so saving the same document again never changes an amount.
+Amount = Annotated[float, Field(ge=-99_999_999.99, le=99_999_999.99, allow_inf_nan=False), AfterValidator(_two_decimals)]
+Hours = Annotated[float, Field(ge=-9_999.99, le=9_999.99, allow_inf_nan=False), AfterValidator(_two_decimals)]
 
 
 # ─── Auth ─────────────────────────────────────────────────────────────────────
@@ -38,6 +49,11 @@ class RefreshIn(BaseModel):
     refresh_token: str
 
 
+class LogoutIn(BaseModel):
+    # Signs out this session only. Without it every session of the account is signed out.
+    refresh_token: Optional[str] = Field(None, max_length=256)
+
+
 class UserOut(BaseModel):
     id: int
     email: str
@@ -56,9 +72,9 @@ class ServiceLineIn(BaseModel):
     service_id: str
     name: str
     type: ServiceLineType
-    rate: float = 0
-    base: float = 0
-    per_unit: float = 0
+    rate: Amount = 0
+    base: Amount = 0
+    per_unit: Amount = 0
     per_unit_label: str = ""
     unit_label: str = "unit"
     qty: int = 1
@@ -75,8 +91,8 @@ class ServiceLineOut(ServiceLineIn):
 
 class HourLogIn(BaseModel):
     date: date
-    hours: float
-    rate: float
+    hours: Hours
+    rate: Amount
     description: str = ""
 
 
@@ -94,8 +110,8 @@ class HourLogOut(HourLogIn):
 class TicketMaterialIn(BaseModel):
     material_id: Optional[int] = None
     name: str = Field(..., max_length=255)
-    unit_price: float = 0
-    qty: int = Field(1, ge=1)
+    unit_price: Amount = 0
+    qty: int = Field(1, ge=1, le=1_000_000)
 
 
 class TicketMaterialOut(TicketMaterialIn):
@@ -159,6 +175,7 @@ class TicketOut(BaseModel):
     created_by: Optional[int] = None
     sla_response_due: Optional[UtcDatetime] = None
     sla_resolution_due: Optional[UtcDatetime] = None
+    first_response_at: Optional[UtcDatetime] = None
     sla_paused_at: Optional[UtcDatetime] = None
     service_lines: list[ServiceLineOut] = []
     hour_logs: list[HourLogOut] = []
@@ -182,6 +199,8 @@ class TicketListItem(BaseModel):
     assigned_to: Optional[int] = None
     sla_response_due: Optional[UtcDatetime] = None
     sla_resolution_due: Optional[UtcDatetime] = None
+    sla_paused_at: Optional[UtcDatetime] = None
+    first_response_at: Optional[UtcDatetime] = None
     grand_total: float = 0
     work_location: WorkLocation
     needs_scheduling: bool
@@ -317,8 +336,8 @@ class RecurringOut(RecurringIn):
 
 class RecurringInvoiceLineIn(BaseModel):
     description: str = Field("", max_length=500)
-    qty: float = 1
-    unit_price: float = 0
+    qty: Amount = 1
+    unit_price: Amount = 0
 
 
 class RecurringInvoiceLineOut(RecurringInvoiceLineIn):

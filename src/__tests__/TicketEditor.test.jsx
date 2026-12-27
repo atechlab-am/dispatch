@@ -548,3 +548,40 @@ test("another client without an email does not inherit the previous client's", a
   await waitFor(() => expect(onSave).toHaveBeenCalled());
   expect(onSave.mock.calls[0][0]).toMatchObject({ clientId: 2, clientName: "Bob", clientEmail: "", clientPhone: "", clientAddress: "" });
 });
+
+test("signing out waits for the last edits to be saved", async () => {
+  const { flushAutoSaves } = await import("../useAutoSave.js");
+  const onSave = vi.fn().mockResolvedValue({ revision: "2" });
+  render(<TicketEditor ticket={baseTicket()} onSave={onSave} showToast={() => {}} />);
+  fireEvent.change(screen.getByPlaceholderText("Full details, symptoms, scope…"), { target: { value: "typed just now" } });
+
+  let saved;
+  await act(async () => { saved = await flushAutoSaves(); });
+  expect(saved).toBe(true);
+  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ description: "typed just now" }), true);
+
+  onSave.mockRejectedValue(Object.assign(new Error("x"), { status: 422 }));
+  fireEvent.change(screen.getByPlaceholderText("Full details, symptoms, scope…"), { target: { value: "again" } });
+  await act(async () => { saved = await flushAutoSaves(); });
+  expect(saved).toBe(false);
+});
+
+test("an hour rate of 0 stays 0, and a service outside the price list is announced as not saved", () => {
+  const ticket = { ...baseTicket(), hourLogs: [{ _id: 1, date: "2026-07-01", hours: "2", rate: 110, description: "" }],
+    services: [{ _id: 1, serviceId: "", name: "Something else", type: "" }] };
+  render(<TicketEditor ticket={ticket} onSave={vi.fn()} showToast={() => {}} />);
+  fireEvent.change(screen.getByDisplayValue("110"), { target: { value: "0" } });
+  expect(screen.getByDisplayValue("0")).toBeInTheDocument();
+  expect(screen.queryByDisplayValue("110")).not.toBeInTheDocument();
+  expect(screen.getByText(/is not in the price list/)).toBeInTheDocument();
+});
+
+test("the SLA panel shows when a ticket was answered, and whether that was late", () => {
+  const ticket = { ...baseTicket(), slaResponseDue: "2026-07-01T08:00:00Z", slaResolutionDue: "2999-01-01T00:00:00Z" };
+  const { rerender } = render(<TicketEditor key="a" ticket={ticket} onSave={vi.fn()} showToast={() => {}} />);
+  expect(screen.getByText("BREACHED")).toBeInTheDocument();
+  rerender(<TicketEditor key="b" ticket={{ ...ticket, firstResponseAt: "2026-07-01T07:00:00Z" }} onSave={vi.fn()} showToast={() => {}} />);
+  expect(screen.getByText("Responded")).toBeInTheDocument();
+  rerender(<TicketEditor key="c" ticket={{ ...ticket, firstResponseAt: "2026-07-01T09:00:00Z" }} onSave={vi.fn()} showToast={() => {}} />);
+  expect(screen.getByText("Responded late")).toBeInTheDocument();
+});

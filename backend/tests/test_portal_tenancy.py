@@ -3,6 +3,8 @@ import itertools
 
 import pytest
 
+from .conftest import activate_portal
+
 _n = itertools.count(1)
 
 
@@ -20,6 +22,7 @@ def _account(client, admin_headers, client_id, email):
         "client_id": client_id, "email": email, "name": "Portal User", "password": "Passw0rd!long",
     }, headers=admin_headers)
     assert r.status_code == 201, r.text
+    activate_portal(email)
     return r.json()
 
 

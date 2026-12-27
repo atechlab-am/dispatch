@@ -6,10 +6,11 @@ from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..timeutil import UtcDatetime
+from ..timeutil import UtcDatetime, office_today
 from .. import config
 from ..database import get_db
 from ..models.models import Ticket, HourLog, User, ClientType
+from ..schemas import Amount
 from ..security import get_current_user
 
 router = APIRouter(prefix="/tickets/{ticket_id}/timer", tags=["timer"])
@@ -18,7 +19,7 @@ DEFAULT_RATES = {ClientType.residential: 85, ClientType.business: 110}
 
 
 class TimerStartIn(BaseModel):
-    rate: Optional[float] = None
+    rate: Optional[Amount] = None
     description: str = ""
 
 
@@ -60,7 +61,7 @@ def start_timer(
     now = datetime.now(timezone.utc)
     log = HourLog(
         ticket_id=ticket_id,
-        date=now.date(),
+        date=office_today(),
         hours=0,
         rate=rate,
         description=body.description,

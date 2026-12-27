@@ -20,8 +20,9 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
@@ -35,7 +36,10 @@ logger = logging.getLogger(__name__)
 FILENAME_PREFIX = "dispatch-backup-"
 FILENAME_SUFFIX = ".tar.gz"
 _FILENAME_RE = re.compile(r"dispatch-backup-\d{8}-\d{6}\.tar\.gz")
-_WORK_PREFIX = ".restore-"   # restore's working folder, inside the uploads volume
+_WORK_PREFIX = ".restore-"   # working folders inside the uploads volume; never part of a backup
+_BACKUP_WORK_PREFIX = _WORK_PREFIX + "backup-"
+LEFTOVER_AGE = timedelta(hours=6)
+PARTIAL_SUFFIX = ".partial"  # an upload in progress; list, restore and retention don't see it
 
 
 class RestoreError(Exception):
@@ -198,7 +202,8 @@ def _build_archive(archive_path: Path, work_dir: Path) -> dict:
     _dump_database(dump_path)
 
     uploads_dir = Path(config.UPLOAD_DIR)
-    uploads_bytes = _dir_size_bytes(uploads_dir)
+    uploads_bytes = sum(_dir_size_bytes(p) if p.is_dir() else p.stat().st_size
+                        for p in uploads_dir.iterdir() if not p.name.startswith(_WORK_PREFIX)) if uploads_dir.exists() else 0
     db_bytes = dump_path.stat().st_size if dump_path.exists() else 0
 
     manifest = {
@@ -234,8 +239,41 @@ def _upload_to_nas(local_path: Path, filename: str) -> None:
         smbclient.makedirs(_nas_dir(), exist_ok=True)
     except OSError:
         pass  # already exists
-    with open(local_path, "rb") as src, smbclient.open_file(_nas_path(filename), mode="wb") as dst:
-        shutil.copyfileobj(src, dst)
+    # Under another name until it is complete: half a file must never look like a backup.
+    partial = _nas_path(filename + PARTIAL_SUFFIX)
+    try:
+        with open(local_path, "rb") as src, smbclient.open_file(partial, mode="wb") as dst:
+            shutil.copyfileobj(src, dst)
+        smbclient.rename(partial, _nas_path(filename))
+    except Exception:
+        try:
+            smbclient.remove(partial)
+        except Exception as e:   # the connection is probably gone; the next backup removes it
+            logger.warning("Could not remove the unfinished upload %s: %s", partial, e)
+        raise
+
+
+def _remove_partial_uploads() -> None:
+    """What interrupted uploads left behind. Recent ones may still be in use by another backup."""
+    before = FILENAME_PREFIX + (datetime.now(timezone.utc) - LEFTOVER_AGE).strftime("%Y%m%d-%H%M%S")
+    try:
+        for name in smbclient.listdir(_nas_dir()):
+            if (name.startswith(FILENAME_PREFIX) and name.endswith(FILENAME_SUFFIX + PARTIAL_SUFFIX)
+                    and name < before):
+                smbclient.remove(_nas_path(name))
+    except Exception as e:   # the backup itself is done: tidying up must not make it a failed one
+        logger.warning("Could not clean up unfinished uploads: %s", e)
+
+
+def _backup_work_dir() -> tempfile.TemporaryDirectory:
+    """In the uploads volume, not in /tmp: that is memory in the container, and the dump and archive would have
+    to fit in it. Old folders left by a backup that was killed are removed first."""
+    uploads_dir = Path(config.UPLOAD_DIR)
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    for stale in uploads_dir.glob(_BACKUP_WORK_PREFIX + "*"):
+        if stale.stat().st_mtime < time.time() - LEFTOVER_AGE.total_seconds():
+            shutil.rmtree(stale, ignore_errors=True)
+    return tempfile.TemporaryDirectory(prefix=_BACKUP_WORK_PREFIX, dir=uploads_dir)
 
 
 def _apply_retention() -> None:
@@ -261,13 +299,14 @@ def run_backup() -> BackupResult:
 
     filename = f"{FILENAME_PREFIX}{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}{FILENAME_SUFFIX}"
     try:
-        with tempfile.TemporaryDirectory(prefix="dispatch-backup-") as tmp:
+        with _backup_work_dir() as tmp:
             work_dir = Path(tmp)
             archive_path = work_dir / filename
             _build_archive(archive_path, work_dir)
             size_bytes = archive_path.stat().st_size
             _upload_to_nas(archive_path, filename)
         _apply_retention()
+        _remove_partial_uploads()
         return BackupResult(success=True, filename=filename, size_bytes=size_bytes)
     except Exception as e:
         logger.exception("Backup failed")

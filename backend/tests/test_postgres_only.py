@@ -261,3 +261,66 @@ def test_simultaneous_ticket_saves_let_exactly_one_through(client, admin_headers
     [x.start() for x in threads]
     [x.join() for x in threads]
     assert sorted(codes) == [200] + [409] * 5
+
+
+def test_0058_keeps_pauses_and_first_answers(scratch_db):
+    assert _alembic(scratch_db, "upgrade", "0057").returncode == 0
+    engine = sa.create_engine(scratch_db)
+    fill = {"ticket_type": "Incident", "priority": "High", "client_type": "business",
+            "travel_fee": "travel_none", "work_location": "on_site"}
+    tickets = {
+        "TKT-1": {"status": "Open", "sla_paused_at": "2026-03-02", "sla_breach_notified_at": "2026-03-03", "sla_resolution_due": "2026-03-04"},
+        "TKT-2": {"status": "On Hold", "sla_paused_at": None, "sla_breach_notified_at": "2026-03-05", "sla_resolution_due": "2026-03-04"},
+    }
+    events = [("TKT-1", "Open", "Awaiting Client", "2026-03-02 00:00"), ("TKT-1", "Awaiting Client", "Open", "2026-03-02 02:00")]
+    with engine.begin() as c:
+        c.execute(sa.text("SET session_replication_role = replica"))
+        meta = sa.MetaData()
+        meta.reflect(c, only=["tickets", "audit_logs"])
+        for tid, values in tickets.items():
+            row = {"id": tid, "created_at": "2026-03-01", "updated_at": "2026-06-01", **fill, **values}
+            for col in meta.tables["tickets"].columns:
+                if col.name not in row and not col.nullable and col.server_default is None:
+                    row[col.name] = True if isinstance(col.type, sa.Boolean) else ""
+            c.execute(meta.tables["tickets"].insert().values(**row))
+        for tid, old, new, at in events:
+            c.execute(meta.tables["audit_logs"].insert().values(
+                ticket_id=tid, action="status_changed", field="status", old_value=old, new_value=new, actor_label="x", created_at=at))
+    r = _alembic(scratch_db, "upgrade", "head")
+    assert r.returncode == 0, r.stderr[-1500:]
+    with engine.connect() as c:
+        got = {row.id: row for row in c.execute(sa.text("SELECT * FROM tickets"))}
+    engine.dispose()
+    one, two = got["TKT-1"], got["TKT-2"]
+    assert one.sla_paused_seconds == 7200 and one.sla_paused_at is None and str(one.first_response_at)[:10] == "2026-03-02"
+    assert one.sla_response_notified_at and one.sla_breach_notified_at is None   # that warning came before the solution was late
+    assert str(two.sla_paused_at)[:10] == "2026-03-01" and two.sla_breach_notified_at
+
+
+def test_two_people_convert_one_quote_into_one_invoice(client, admin_headers):
+    q = client.post("/api/quotes", json={"client_name": "Race", "lines": [{"description": "x", "unit_price": 10}]}, headers=admin_headers).json()
+    for status in ("Sent", "Approved"):
+        client.patch(f"/api/quotes/{q['id']}/status", json={"status": status}, headers=admin_headers)
+    codes = _at_once(4, lambda: client.post(f"/api/quotes/{q['id']}/convert", headers=admin_headers).status_code)
+    assert sorted(codes) == [201, 400, 400, 400]
+
+
+def test_simultaneous_part_payments_settle_the_invoice(client, admin_headers):
+    inv = client.post("/api/invoices", json={"client_name": "Race", "status": "Sent",
+                      "lines": [{"description": "x", "unit_price": 100}]}, headers=admin_headers).json()
+    codes = _at_once(4, lambda: client.post(f"/api/invoices/{inv['id']}/payments", json={"amount": 25, "method": "cash"},
+                                            headers=admin_headers).status_code)
+    assert codes == [201] * 4
+    assert client.get(f"/api/invoices/{inv['id']}", headers=admin_headers).json()["status"] == "Paid"
+
+
+def _at_once(n, fn):
+    gate, out = threading.Barrier(n), []
+
+    def run():
+        gate.wait()
+        out.append(fn())
+    threads = [threading.Thread(target=run) for _ in range(n)]
+    [t.start() for t in threads]
+    [t.join(30) for t in threads]
+    return out

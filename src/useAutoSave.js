@@ -3,6 +3,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 const DELAY_MS = 3000;
 const RETRY_MS = 15000;
 
+// Open editors with autosave, so that signing out can send their last edits while the session still works.
+const openEditors = new Set();
+/** Saves everything still waiting. Resolves to true when nothing is left unsaved. */
+export const flushAutoSaves = async () => (await Promise.all([...openEditors].map((f) => f()))).every(Boolean);
+
 /**
  * Saves `value` 3 seconds after the last change, and when the component goes away.
  *
@@ -90,6 +95,13 @@ export function useAutoSave({ value, revision, enabled, onSave, onLost }) {
       if (statusRef.current === "conflict" || !latest.current.title?.trim()) callbacks.current.onLost?.();
       else save();
     };
+  }, [enabled, save]);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const flush = () => (abandoned.current || !isDirty() ? queue.current.then(() => abandoned.current || !isDirty()) : save());
+    openEditors.add(flush);
+    return () => { openEditors.delete(flush); };
   }, [enabled, save]);
 
   // Closing or reloading the tab: the browser asks first.

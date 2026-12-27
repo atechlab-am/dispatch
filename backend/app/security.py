@@ -124,7 +124,7 @@ def create_portal_access_token(portal_user_id: int) -> str:
                       SECRET_KEY, algorithm=ALGORITHM)
 
 
-def get_portal_user(
+def get_portal_account(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> ClientPortalUser:
@@ -141,4 +141,11 @@ def get_portal_user(
     pu = db.query(ClientPortalUser).filter(ClientPortalUser.id == portal_user_id, ClientPortalUser.active == True).first()
     if not pu or _revoked(payload, pu):
         raise exc
+    return pu
+
+
+def get_portal_user(pu: ClientPortalUser = Depends(get_portal_account)) -> ClientPortalUser:
+    """A portal account that has replaced the password it was given. Until then it can only do that."""
+    if pu.must_change_password:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Change your password first")
     return pu

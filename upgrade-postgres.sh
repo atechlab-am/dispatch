@@ -107,7 +107,10 @@ if ! docker compose ps postgres | grep -q "Up\|running"; then
 fi
 
 echo
-echo "==> Step 2/6: Dumping the current database (custom format, includes schema + data)..."
+echo "==> Step 2/6: Stopping the app, then dumping the current database (custom format, includes schema + data)..."
+# Without this, anything saved between the dump and the switch would be lost.
+docker compose stop backend
+trap 'echo; echo "Stopped before anything was changed. Starting the app again..."; docker compose start backend' EXIT
 docker compose exec -T postgres pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -F custom -f "/tmp/${DUMP_FILE}"
 docker compose cp "postgres:/tmp/${DUMP_FILE}" "./${DUMP_FILE}"
 docker compose exec -T postgres rm -f "/tmp/${DUMP_FILE}"
@@ -121,6 +124,7 @@ echo "    Dump saved to ${REPO_DIR}/${DUMP_FILE} (${DUMP_SIZE})"
 
 echo
 echo "==> Step 3/6: Stopping the stack (this does NOT delete any volumes)..."
+trap - EXIT
 docker compose down
 
 echo
@@ -175,6 +179,22 @@ if [ "$TARGET_MAJOR" -ge 18 ] 2>/dev/null; then
   echo "    Updated volume mount: postgres_data:/var/lib/postgresql/data -> postgres_data:/var/lib/postgresql"
 fi
 
+# pg_dump refuses a server newer than itself, so backups would fail from now on: build the backend with
+# client tools of the new version.
+CLIENT_MAJOR=$(docker compose run --rm --no-deps -T --entrypoint pg_dump backend --version < /dev/null 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
+if [ "$TARGET_MAJOR" -gt "${CLIENT_MAJOR:-0}" ]; then
+  echo "    The backend has pg_dump ${CLIENT_MAJOR:-(unknown version)}; rebuilding it with version ${TARGET_MAJOR}..."
+  cp -p .env .env.bak
+  if grep -q '^PG_CLIENT_MAJOR=' .env; then
+    sed -i "s/^PG_CLIENT_MAJOR=.*/PG_CLIENT_MAJOR=${TARGET_MAJOR}/" .env
+  else
+    printf '\nPG_CLIENT_MAJOR=%s\n' "$TARGET_MAJOR" >> .env
+  fi
+  if ! docker compose build backend; then
+    echo "WARNING: that build failed. The upgrade goes on, but BACKUPS WILL FAIL until 'docker compose build backend' works."
+  fi
+fi
+
 docker compose up -d postgres
 echo "    Waiting for Postgres to accept connections..."
 for i in $(seq 1 30); do
@@ -209,6 +229,7 @@ echo " before removing the backup volume: ${BACKUP_VOLUME}"
 echo
 echo " If anything looks wrong, roll back with:"
 echo "   docker compose down"
+echo "   docker volume rm ${OLD_VOLUME}      # the new version's files; the old ones can't be copied over them"
 echo "   docker volume create ${OLD_VOLUME}"
 echo "   docker run --rm -v ${BACKUP_VOLUME}:/from -v ${OLD_VOLUME}:/to alpine sh -c 'cd /from && cp -a . /to/'"
 echo "   mv docker-compose.yml.bak docker-compose.yml"

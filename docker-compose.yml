@@ -23,14 +23,16 @@ services:
       context: .
       dockerfile: backend/Dockerfile
       target: production
+      args:
+        PG_CLIENT_MAJOR: ${PG_CLIENT_MAJOR:-}
     restart: unless-stopped
     # Starts as root only to chown the uploads volume, then entrypoint.sh drops to the `app` user.
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID]
     security_opt:
       - no-new-privileges:true
-    # Immutable root filesystem: the only writable places are the uploads volume and /tmp (backup
-    # staging, gunicorn worker heartbeats).
+    # Immutable root filesystem: the only writable places are the uploads volume and /tmp (gunicorn
+    # worker heartbeats).
     read_only: true
     tmpfs:
       - /tmp:size=1g,mode=1777
@@ -41,6 +43,7 @@ services:
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       UPLOAD_DIR: /app/uploads
       APP_TIMEZONE: ${APP_TIMEZONE:-America/Toronto}
+      INVOICE_DUE_DAYS: ${INVOICE_DUE_DAYS:-30}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}

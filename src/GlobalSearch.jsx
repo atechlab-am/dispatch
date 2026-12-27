@@ -19,10 +19,11 @@ export default function GlobalSearch({ navigate }) {
   useEffect(() => {
     const term = query.trim();
     if (!term) { setResults(null); return; }
+    let current = true;   // a slower answer to an earlier question must not replace a newer one
     const id = setTimeout(() => {
-      globalSearch(term).then(setResults).catch(() => setResults(null));
+      globalSearch(term).then(r => { if (current) setResults(r); }).catch(() => { if (current) setResults(null); });
     }, DEBOUNCE_MS);
-    return () => clearTimeout(id);
+    return () => { current = false; clearTimeout(id); };
   }, [query]);
 
   useEffect(() => {

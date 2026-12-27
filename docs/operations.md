@@ -54,6 +54,13 @@ job at a time (a PostgreSQL advisory lock), so nothing is created or sent twice.
 run when there's been no successful backup in the last `BACKUP_INTERVAL_HOURS` (checked every 15
 minutes, so a restart doesn't delay them; a failure is retried after 30 minutes).
 
+Recurring tickets and invoices keep the day of the month they were set up with: a schedule for the 31st runs on
+the last day of shorter months and returns to the 31st after. Editing a schedule keeps its next date, unless the
+interval changes. Invoices made by a schedule or from a quote are due after `INVOICE_DUE_DAYS` (default 30) days.
+
+A backup is uploaded under a temporary name (`.partial`) and renamed when it is complete, so a file without
+that ending is a whole one.
+
 A backup that was interrupted (crash, restart) is marked failed at the next startup, and "Backup now"
 while another backup is running is refused. After a restore the whole server restarts (all workers),
 so expect a short outage and a fresh login. A backup from an older version is upgraded during that

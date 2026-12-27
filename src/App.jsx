@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Routes, Route, useNavigate, useParams, Navigate } from "react-router-dom";
+import { Routes, Route, useNavigate, useParams, useLocation, Navigate } from "react-router-dom";
 import { fmt, esc, calcServiceTotal, calcHourTotal, calcMaterialsTotal, invoiceLinesFromTicket, localDay } from "./helpers.js";
-import { setTokens, clearTokens, registerLogoutHandler, hasStoredSession, refreshAccessToken, downloadWithAuth } from "./api/client.js";
+import { setTokens, clearTokens, registerLogoutHandler, hasStoredSession, refreshAccessToken, isSessionRefused, downloadWithAuth } from "./api/client.js";
 import { me, logout as apiLogout } from "./api/auth.js";
 import { listTickets, getTicket, createTicket, updateTicket, deleteTicket } from "./api/tickets.js";
 import { listQuotes, convertQuoteToInvoice } from "./api/quotes.js";
@@ -13,7 +13,7 @@ import { startTimer, stopTimer, getActiveTimer } from "./api/timer.js";
 import { listTemplates, createTemplate, deleteTemplate } from "./api/templates.js";
 import { listAttachments, uploadAttachment, deleteAttachment, downloadUrl } from "./api/attachments.js";
 import { listRecurring, createRecurring, updateRecurring, deleteRecurring } from "./api/recurring.js";
-import { listUsers } from "./api/users.js";
+import { listUserNames } from "./api/users.js";
 import { listClients, createClient, updateClient, deleteClient } from "./api/clients.js";
 import { listDocuments, downloadUrl as docDownloadUrl } from "./api/documents.js";
 import { listTicketDocuments, attachDocument, updateTicketDocument, detachDocument } from "./api/ticketDocuments.js";
@@ -31,7 +31,7 @@ import { getSetupStatus } from "./api/setup.js";
 import AppNew from "./AppNew.jsx";
 import { BrandingProvider, useBranding } from "./branding.jsx";
 import { openHtmlWindow } from "./printWindow.js";
-import { useAutoSave } from "./useAutoSave.js";
+import { useAutoSave, flushAutoSaves } from "./useAutoSave.js";
 
 // ─── Brand tokens ─────────────────────────────────────────────────────────────
 const brand = {
@@ -62,9 +62,10 @@ const TICKET_TYPE_OPTIONS = ["Incident", "Request", "Change Request"];
 // SLA response/resolution hours per priority
 const SLA_HOURS = { Urgent: [1, 4], High: [4, 8], Medium: [8, 24], Low: [24, 72] };
 
-function slaStatus(dueIso, createdIso, priority) {
+// `pausedIso`: since when the clock stands still (waiting for the client, on hold); time left counts from there.
+function slaStatus(dueIso, createdIso, pausedIso) {
   if (!dueIso) return null;
-  const now  = Date.now();
+  const now  = pausedIso ? new Date(pausedIso).getTime() : Date.now();
   const due  = new Date(dueIso).getTime();
   const base = new Date(createdIso || dueIso).getTime();
   const total = due - base;
@@ -87,6 +88,7 @@ const apiToEditor = (t) => ({
   slaResponseDue:    t.sla_response_due ?? null,
   slaResolutionDue:  t.sla_resolution_due ?? null,
   slaPausedAt:       t.sla_paused_at ?? null,
+  firstResponseAt:   t.first_response_at ?? null,
   clientId:          t.client_id ?? null,
   assignedTo:        t.assigned_to ?? null,
   ticketType:    t.ticket_type,
@@ -179,7 +181,7 @@ const editorToApi = (t) => ({
     material_id: m.materialId ?? null,
     name:        m.name,
     unit_price:  m.unitPrice ?? 0,
-    qty:         m.qty ?? 1,
+    qty:         parseInt(m.qty) || 1,   // whole units; an emptied box counts as 1
   })),
 });
 
@@ -509,6 +511,11 @@ const ServiceRow = ({ svc, catalogue, open, onOpenChange, onChange, onRemove }) 
           <button onClick={onRemove} style={{ background:"none", border:"none", color:brand.danger, cursor:"pointer", fontSize:20, lineHeight:1, padding:"2px 6px" }}>×</button>
         </div>
       </div>
+      {!open && svc.name?.trim() && !svc.serviceId && (
+        <div role="alert" style={{ fontSize:12, color:brand.danger, marginTop:6 }}>
+          "{svc.name.trim()}" is not in the price list, so this line is not saved. Pick a service from the list, or use Materials for something else.
+        </div>
+      )}
     </div>
   );
 };
@@ -516,7 +523,8 @@ const ServiceRow = ({ svc, catalogue, open, onOpenChange, onChange, onRemove }) 
 // ─── Hour log row ─────────────────────────────────────────────────────────────
 const HourRow = ({ log, defaultRate, onChange, onRemove }) => {
   const cellStyle = { padding:"7px 8px", border:`1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-md)", fontSize:12, color:brand.text, background:"#fff", width:"100%" };
-  const sub = (parseFloat(log.hours)||0) * (parseFloat(log.rate)||defaultRate);
+  const rate = log.rate ?? defaultRate;   // 0 is a valid rate (free of charge)
+  const sub = (parseFloat(log.hours)||0) * (parseFloat(rate)||0);
   return (
     <div style={{ background:brand.bg, border:`1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-md)", padding:"12px 14px", marginBottom:10 }}>
       <div style={{ display:"flex", gap:8, alignItems:"flex-start" }}>
@@ -530,7 +538,7 @@ const HourRow = ({ log, defaultRate, onChange, onRemove }) => {
         </div>
         <div style={{ width:110 }}>
           <FieldLabel>Rate ($/hr)</FieldLabel>
-          <input type="number" value={log.rate!==undefined?log.rate:defaultRate} onChange={e=>onChange({...log,rate:parseFloat(e.target.value)||defaultRate})} style={cellStyle} />
+          <input type="number" min="0" step="0.01" value={rate} onChange={e=>onChange({...log,rate:e.target.value})} style={cellStyle} />
         </div>
         <div style={{ flex:1 }}>
           <FieldLabel>Description</FieldLabel>
@@ -594,7 +602,9 @@ const MaterialUsedRow = ({ item, materials, open, onOpenChange, onChange, onRemo
         </div>
         <div style={{ width:80 }}>
           <FieldLabel>Qty</FieldLabel>
-          <input type="number" min="1" step="1" value={item.qty||""} onChange={e=>onChange({...item, qty:e.target.value})} style={cellStyle} />
+          <input type="number" min="1" step="1" value={item.qty||""}
+            onChange={e=>onChange({...item, qty:parseInt(e.target.value)||""})}
+            onBlur={()=>{ if (!item.qty) onChange({...item, qty:1}); }} style={cellStyle} />
         </div>
         <div style={{ width:110 }}>
           <FieldLabel>Unit Price</FieldLabel>
@@ -868,7 +878,7 @@ export const NewTicketModal = ({ onCreate, onCancel, clients, templates, users }
             <FieldLabel>Assigned To</FieldLabel>
             <select value={assignedTo ?? ""} onChange={e => setAssignedTo(e.target.value ? parseInt(e.target.value) : null)} style={inp}>
               <option value="">— Unassigned —</option>
-              {(users || []).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+              {(users || []).filter(u => u.active !== false).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
             </select>
           </div>
         </div>
@@ -918,8 +928,7 @@ const ExportModal = ({ clients, onClose, onExport }) => {
       if (clientF.trim())      params.client_name = clientF.trim();
       if (dateFrom)            params.date_from = dateFrom;
       if (dateTo)              params.date_to   = dateTo;
-      await onExport(params);
-      onClose();
+      if ((await onExport(params)) !== false) onClose();   // stays open when the export failed
     } finally {
       setExporting(false);
     }
@@ -977,13 +986,16 @@ const BOARD_COLUMNS = [
   { id: "Open",            label: "Open",            color: "#3b82f6", light: "#eff6ff" },
   { id: "In Progress",     label: "In Progress",     color: "#8b5cf6", light: "#f5f3ff" },
   { id: "Awaiting Client", label: "Awaiting Client", color: "#f59e0b", light: "#fffbeb" },
+  { id: "On Hold",         label: "On Hold",         color: "#64748b", light: "#f1f5f9" },
   { id: "Resolved",        label: "Resolved",        color: "#10b981", light: "#f0fdf4" },
   { id: "Closed",          label: "Closed",          color: "#6b7280", light: "#f9fafb" },
 ];
 
 const PRIORITY_DOT = { Low: "#6b7280", Medium: "#3b82f6", High: "#f59e0b", Urgent: "#ef4444" };
 
-const BoardView = ({ tickets, onSelect, onStatusChange, users }) => {
+const ACTIVE_STATUSES = ["Open", "In Progress", "Awaiting Client"];   // what the "Active" filter covers
+
+const BoardView = ({ tickets, onSelect, onStatusChange, users, statusFilter = "All" }) => {
   const [dragging, setDragging]   = useState(null);   // ticket id
   const [overCol,  setOverCol]    = useState(null);   // column id being dragged over
   const [overCard, setOverCard]   = useState(null);   // card id being hovered over
@@ -1021,6 +1033,8 @@ const BoardView = ({ tickets, onSelect, onStatusChange, users }) => {
       {BOARD_COLUMNS.map(col => {
         const cards = byStatus(col.id);
         const isOver = overCol === col.id;
+        // The filter decides which tickets are loaded. An empty column must not look like "there are none".
+        const inFilter = statusFilter === "All" || (statusFilter === "Active" ? ACTIVE_STATUSES.includes(col.id) : statusFilter === col.id);
         return (
           <div
             key={col.id}
@@ -1039,13 +1053,13 @@ const BoardView = ({ tickets, onSelect, onStatusChange, users }) => {
             <div style={{ padding: "12px 14px 10px", borderBottom: "1px solid #e2e8f0", display: "flex", alignItems: "center", gap: 8 }}>
               <div className="dispatch-pill" style={{ width: 10, height: 10, borderRadius: "50%", background: col.color, flexShrink: 0 }} />
               <span style={{ fontWeight: 700, fontSize: 13, color: "#0f172a" }}>{col.label}</span>
-              <span className="dispatch-pill" style={{ marginLeft: "auto", background: "#e2e8f0", color: "#64748b", borderRadius: 20, padding: "1px 8px", fontSize: 11, fontWeight: 700 }}>{cards.length}</span>
+              <span className="dispatch-pill" style={{ marginLeft: "auto", background: "#e2e8f0", color: "#64748b", borderRadius: 20, padding: "1px 8px", fontSize: 11, fontWeight: 700 }}>{inFilter ? cards.length : "–"}</span>
             </div>
 
             {/* Cards */}
             <div style={{ padding: "8px 8px", display: "flex", flexDirection: "column", gap: 7, flex: 1, minHeight: 80 }}>
               {cards.map(t => {
-                const sla = slaStatus(t.sla_resolution_due, t.created_at, t.priority);
+                const sla = slaStatus(t.sla_resolution_due, t.created_at, t.sla_paused_at);
                 const isDraggingThis = dragging === t.id;
                 return (
                   <div
@@ -1110,7 +1124,7 @@ const BoardView = ({ tickets, onSelect, onStatusChange, users }) => {
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                         {sla && !["Resolved","Closed"].includes(t.status) && (
                           <span style={{ fontSize: 10, fontWeight: 700, color: sla.breached ? "#ef4444" : sla.color, background: sla.breached ? "#fef2f2" : "#f0fdf4", borderRadius: "var(--dispatch-radius-sm)", padding: "1px 5px" }}>
-                            {sla.breached ? "⚠ SLA" : sla.label}
+                            {sla.breached ? "⚠ SLA" : t.sla_paused_at ? `⏸ ${sla.label}` : sla.label}
                           </span>
                         )}
                         {t.assigned_to && assigneeName(t.assigned_to) && (
@@ -1130,7 +1144,7 @@ const BoardView = ({ tickets, onSelect, onStatusChange, users }) => {
                 </div>
               )}
               {cards.length === 0 && !isOver && (
-                <div style={{ padding: "20px 0", textAlign: "center", color: "#cbd5e1", fontSize: 12 }}>No tickets</div>
+                <div style={{ padding: "20px 0", textAlign: "center", color: "#cbd5e1", fontSize: 12 }}>{inFilter ? "No tickets" : `Not in the "${statusFilter}" filter`}</div>
               )}
             </div>
           </div>
@@ -1206,8 +1220,7 @@ export const TicketList = ({ tickets, total, loading, onSelect, onNew, search, o
             </select>
           )}
         </div>
-        {viewMode === "list" && (
-          <div style={{ display:"flex", gap:6 }}>
+          <div style={{ display:"flex", gap:6, flexWrap:"wrap" }}>
             {["Active", "All", ...STATUS_OPTIONS].map(s => (
               <button key={s} onClick={()=>onStatusFilter(s)} className="dispatch-pill"
                 style={{ padding:"6px 14px", borderRadius:20, fontSize:12, fontWeight:600, cursor:"pointer", border:`1.5px solid ${statusFilter===s?brand.blue:brand.border}`, background:statusFilter===s?brand.blue:"#fff", color:statusFilter===s?"#fff":brand.muted }}>
@@ -1215,7 +1228,6 @@ export const TicketList = ({ tickets, total, loading, onSelect, onNew, search, o
               </button>
             ))}
           </div>
-        )}
         <div style={{ display:"flex", gap:8, alignItems:"center" }}>
           {/* View toggle */}
           <div style={{ display:"flex", border:`1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-md)", overflow:"hidden" }}>
@@ -1229,7 +1241,7 @@ export const TicketList = ({ tickets, total, loading, onSelect, onNew, search, o
               </button>
             ))}
           </div>
-          <Btn onClick={() => setShowExport(true)} variant="secondary">⬇ Export</Btn>
+          {onExport && <Btn onClick={() => setShowExport(true)} variant="secondary">⬇ Export</Btn>}
           <Btn onClick={onNew} variant="accent">+ New Ticket</Btn>
         </div>
       </div>
@@ -1247,6 +1259,7 @@ export const TicketList = ({ tickets, total, loading, onSelect, onNew, search, o
           onSelect={onSelect}
           onStatusChange={onStatusChange}
           users={users}
+          statusFilter={statusFilter}
         />
       )}
 
@@ -1290,13 +1303,13 @@ export const TicketList = ({ tickets, total, loading, onSelect, onNew, search, o
                 {fmt(grandTotal(t))}
               </div>
               {(() => {
-                const sla = slaStatus(t.sla_resolution_due, t.created_at, t.priority);
+                const sla = slaStatus(t.sla_resolution_due, t.created_at, t.sla_paused_at);
                 if (!sla || t.status === "Resolved" || t.status === "Closed") return null;
                 return (
                   <div className="dispatch-pill" style={{ display:"flex", alignItems:"center", gap:5, background: sla.breached ? "#fee2e2" : "#f0fdf4", border:`1px solid ${sla.color}33`, borderRadius:20, padding:"2px 10px" }}>
                     <div className="dispatch-pill" style={{ width:7, height:7, borderRadius:"50%", background:sla.color }} />
                     <span style={{ fontSize:11, fontWeight:700, color:sla.color, whiteSpace:"nowrap" }}>
-                      {sla.breached ? "SLA Breached" : `SLA ${sla.label}`}
+                      {sla.breached ? "SLA Breached" : t.sla_paused_at ? `SLA paused, ${sla.label} left` : `SLA ${sla.label}`}
                     </span>
                   </div>
                 );
@@ -2059,7 +2072,7 @@ export const TicketEditor = ({ ticket, onSave, onBack, onDelete, onReload, savin
           <FieldLabel>Assigned To</FieldLabel>
           <select value={t.assignedTo||""} onChange={e=>up("assignedTo", e.target.value ? parseInt(e.target.value) : null)} style={inp}>
             <option value="">— Unassigned —</option>
-            {(users||[]).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+            {(users||[]).filter(u => u.active !== false || u.id === t.assignedTo).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
           </select>
         </div>
       </div>
@@ -2167,7 +2180,7 @@ export const TicketEditor = ({ ticket, onSave, onBack, onDelete, onReload, savin
               {totalHours > 0 && <span style={{ fontSize:12, color:brand.muted, fontWeight:600 }}>{totalHours.toFixed(2)} hrs total</span>}
             </div>
             {t.id && features?.timer !== false && <TimerControl ticketId={t.id} onStopped={(log) => setT(p => ({ ...p, hourLogs: [...p.hourLogs, {
-              _id: log.id, date: log.date, hours: String(log.hours), rate: Number(log.rate),
+              _id: log.id, date: localDay(log.started_at), hours: String(log.hours), rate: Number(log.rate),
               description: log.description, startedAt: log.started_at, endedAt: log.ended_at, isRunning: false,
             }] }))} />}
             {t.hourLogs.filter(l => l.startedAt).map((l,i) => (
@@ -2234,11 +2247,11 @@ export const TicketEditor = ({ ticket, onSave, onBack, onDelete, onReload, savin
 
           {/* SLA panel */}
           {t.slaResolutionDue && (()=>{
-            const resp = slaStatus(t.slaResponseDue, t.createdAtIso, t.priority);
-            const reso = slaStatus(t.slaResolutionDue, t.createdAtIso, t.priority);
-            const isClosed = t.status === "Resolved" || t.status === "Closed";
-            const isInProgress = t.status === "In Progress";
             const isPaused = t.status === "Awaiting Client" || t.status === "On Hold";
+            const stoppedAt = isPaused ? t.slaPausedAt : null;
+            const resp = slaStatus(t.slaResponseDue, t.createdAtIso, stoppedAt);
+            const reso = slaStatus(t.slaResolutionDue, t.createdAtIso, stoppedAt);
+            const isClosed = t.status === "Resolved" || t.status === "Closed";
             const pausedSince = isPaused && t.slaPausedAt ? new Date(t.slaPausedAt).toLocaleString() : null;
             return (
               <div style={{ background: isClosed ? "#f0fdf4" : isPaused ? "#fffbeb" : (reso?.breached ? "#fee2e2" : "#fff"), border:`1.5px solid ${isClosed ? "#86efac" : isPaused ? "#fcd34d" : reso?.breached ? "#fca5a5" : brand.border}`, borderRadius: "var(--dispatch-radius-lg)", padding:"14px 16px", marginBottom:16 }}>
@@ -2252,21 +2265,24 @@ export const TicketEditor = ({ ticket, onSave, onBack, onDelete, onReload, savin
                   <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
                     {[["Response", resp], ["Resolution", reso]].map(([label, s]) => {
                       if (!s) return null;
-                      const responseCompleted = label === "Response" && (isInProgress || isPaused);
+                      // Answered = a public reply or moving out of Open; the server records when.
+                      const answered = label === "Response" && t.firstResponseAt;
+                      const late = answered && t.slaResponseDue && new Date(t.firstResponseAt) > new Date(t.slaResponseDue);
+                      const color = answered ? (late ? "#c0392b" : "#16a34a") : s.breached ? "#c0392b" : isPaused ? "#b45309" : s.color;
                       return (
                         <div key={label}>
                           <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:3 }}>
                             <span style={{ fontSize:12, color:brand.muted }}>{label}</span>
-                            <span style={{ fontSize:12, fontWeight:700, color: isPaused ? "#b45309" : responseCompleted ? "#16a34a" : s.breached ? "#c0392b" : s.color }}>
-                              {responseCompleted && !isPaused ? "Responded" : isPaused ? "Paused" : s.breached ? "BREACHED" : s.label + " left"}
+                            <span style={{ fontSize:12, fontWeight:700, color }}>
+                              {answered ? (late ? "Responded late" : "Responded") : s.breached ? "BREACHED" : isPaused ? "Paused" : s.label + " left"}
                             </span>
                           </div>
                           <div style={{ height:5, background:"#e5e7eb", borderRadius: "var(--dispatch-radius-sm)", overflow:"hidden" }}>
-                            <div style={{ height:"100%", width: responseCompleted && !isPaused ? "100%" : `${Math.max(0, Math.min(100, s.pct*100))}%`, background: isPaused ? "#fcd34d" : responseCompleted ? "#16a34a" : s.color, borderRadius: "var(--dispatch-radius-sm)", transition:"width 0.3s" }} />
+                            <div style={{ height:"100%", width: answered ? "100%" : `${Math.max(0, Math.min(100, s.pct*100))}%`, background: color, borderRadius: "var(--dispatch-radius-sm)", transition:"width 0.3s" }} />
                           </div>
                           <div style={{ fontSize:10, color:brand.muted, marginTop:2 }}>
-                            {isPaused && pausedSince ? `Paused since ${pausedSince} — clock resumes when status changes` :
-                             responseCompleted ? "Status changed to In Progress" :
+                            {answered ? `Answered ${new Date(t.firstResponseAt).toLocaleString()}` :
+                             isPaused && pausedSince ? `Paused since ${pausedSince} — clock resumes when status changes` :
                              `Due ${new Date(label === "Response" ? t.slaResponseDue : t.slaResolutionDue).toLocaleString()}`}
                           </div>
                         </div>
@@ -2613,13 +2629,18 @@ export default function App() {
     two_factor_auth: false, // unlike every other toggle, FEATURE_2FA defaults off
   });
 
+  const [serverDown, setServerDown] = useState(false);
+
   const navigate = useNavigate();
+  const { pathname } = useLocation();
 
   const INACTIVITY_MS = 30 * 60 * 1000;
 
+  const toastTimer = useRef(null);
   const showToast = (msg, type = "ok") => {
-    setToast({ msg, type });
-    setTimeout(() => setToast(null), 4000);
+    clearTimeout(toastTimer.current);   // a new message gets its own full 4 seconds
+    setToast(msg ? { msg, type } : null);
+    if (msg) toastTimer.current = setTimeout(() => setToast(null), 4000);
   };
 
   useEffect(() => {
@@ -2628,8 +2649,13 @@ export default function App() {
       .catch(() => setNeedsSetup(false));
   }, []);
 
-  const handleLogout = useCallback(async () => {
-    await apiLogout();
+  // `ask`: the user pressed Sign out, so ask before losing edits that can't be saved.
+  const handleLogout = useCallback(async ({ ask = false } = {}) => {
+    if (hasStoredSession()) {
+      const saved = await flushAutoSaves();
+      if (ask && !saved && !window.confirm("Your last changes are not saved. Sign out without them?")) return;
+      await apiLogout();
+    }
     clearTokens();
     setAuthed(false);
     setUser(null);
@@ -2647,12 +2673,15 @@ export default function App() {
     // any authed endpoint — on a fresh page load the in-memory access token
     // is always empty, so calling me() first would always 401 once and rely
     // on the response interceptor to recover.
-    refreshAccessToken().then(() => handleLogin()).catch(() => clearTokens());
+    refreshAccessToken().then(() => handleLogin()).catch((e) => {
+      if (isSessionRefused(e)) clearTokens();
+      else setServerDown(true);   // still signed in; reload once the server answers
+    });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!authed) return;
-    let timer = setTimeout(handleLogout, INACTIVITY_MS);
+    let timer = setTimeout(handleLogout, INACTIVITY_MS);   // called without arguments: nobody is there to ask
     const reset = () => {
       clearTimeout(timer);
       timer = setTimeout(handleLogout, INACTIVITY_MS);
@@ -2679,11 +2708,11 @@ export default function App() {
       setUser(profile);
       setAuthed(true);
       listClients().then(setClients).catch(() => {});
-      listUsers().then(setUsers).catch(() => {});
+      listUserNames().then(setUsers).catch(() => {});
       listTemplates().then(setTemplates).catch(() => {});
       getFeatureConfig().then(setFeatures).catch(() => {});
-    } catch {
-      clearTokens();
+    } catch (e) {
+      if (isSessionRefused(e)) clearTokens();
       showToast("Could not load user profile. Please try again.", "err");
     }
   };
@@ -2734,7 +2763,15 @@ export default function App() {
     navigate("/tickets");
   };
 
-  const handleNew = () => setNewModal(true);
+  const handleNew = () => { setNewModal(true); loadClients(); };
+
+  // The client list is shared by the screens below; clients and leads pages keep their own, so a client
+  // added there is fetched when one of these opens. The draft invoice made from a ticket is only for
+  // the page it was made for.
+  useEffect(() => {
+    if (authed && /^\/(tickets|recurring)/.test(pathname)) loadClients();
+    if (pathname !== "/invoices/new") setInvoiceDraft(null);
+  }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCreate = async ({ ticketType, clientType, title, description, priority, clientId, selectedCompany, selectedContact, assignedTo, workLocation, needsScheduling }) => {
     try {
@@ -2801,9 +2838,16 @@ export default function App() {
   };
 
   const handleBoardStatusChange = async (ticketId, newStatus) => {
+    // Same rule as in the ticket itself: On Hold needs a reason, kept as an internal comment.
+    let reason = null;
+    if (newStatus === "On Hold") {
+      reason = window.prompt("Why is this ticket on hold?")?.trim();
+      if (!reason) return;
+    }
     try {
       const data = await getTicket(ticketId);
       await updateTicket(ticketId, { ...editorToApi(apiToEditor(data)), status: newStatus });
+      if (reason) await addComment(ticketId, { body: `⏸ Ticket placed On Hold — ${reason}`, is_internal: true });
       showToast(`Moved to ${newStatus}.`, "ok");
       loadList();
     } catch {
@@ -2838,6 +2882,13 @@ export default function App() {
   );
 
   if (needsSetup) return <SetupPage onComplete={() => setNeedsSetup(false)} />;
+
+  if (!authed && serverDown) return (
+    <div role="alert" style={{ minHeight: "100vh", background: brand.bg, display: "flex", flexDirection: "column", gap: 14, alignItems: "center", justifyContent: "center", fontFamily: "'Segoe UI', Arial, sans-serif", color: brand.text, fontSize: 14 }}>
+      <div>The server does not answer right now. You are still signed in.</div>
+      <Btn onClick={() => window.location.reload()}>Try again</Btn>
+    </div>
+  );
 
   if (!authed) return <LoginPage onLogin={handleLogin} />;
 

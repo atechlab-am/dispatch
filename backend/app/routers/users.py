@@ -1,7 +1,8 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -24,7 +25,14 @@ class UserUpdateIn(BaseModel):
     email: EmailStr
     role: str
     active: bool
-    password: str = Field("", max_length=128)
+    password: str = Field("", max_length=128)   # empty = keep the current one
+
+    @field_validator("password")
+    @classmethod
+    def _long_enough(cls, v: str) -> str:
+        if v and len(v) < 8:
+            raise ValueError("Password must be at least 8 characters")
+        return v
 
 
 class PasswordChangeIn(BaseModel):
@@ -46,6 +54,22 @@ def _revoke_refresh_tokens(db: Session, user_id: int, keep_token: Optional[str] 
     revoke_access_tokens(db, User, user_id)
 
 
+class UserNameOut(BaseModel):
+    id: int
+    name: str
+    active: bool
+    model_config = {"from_attributes": True}
+
+
+@router.get("/names", response_model=list[UserNameOut])
+def list_user_names(
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    """Who works here, for assigning and scheduling. Every member of staff may see it; the full list is for admins."""
+    return db.query(User).order_by(User.name).all()
+
+
 @router.get("", response_model=list[UserOut])
 def list_users(
     db: Session = Depends(get_db),
@@ -60,7 +84,7 @@ def create_user(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    if db.query(User).filter(User.email == body.email).first():
+    if db.query(User).filter(func.lower(User.email) == body.email.lower()).first():
         raise HTTPException(status_code=409, detail="Email already registered")
 
     try:
@@ -112,7 +136,7 @@ def update_user(
 
     # Reject an email that already belongs to a different user (would violate the
     # unique constraint and surface as a 500 instead of a clean error).
-    clash = db.query(User).filter(User.email == body.email, User.id != user_id).first()
+    clash = db.query(User).filter(func.lower(User.email) == body.email.lower(), User.id != user_id).first()
     if clash:
         raise HTTPException(status_code=409, detail="Email already registered")
 

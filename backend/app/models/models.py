@@ -167,7 +167,12 @@ class Ticket(Base):
     sla_paused_at = Column(DateTime, nullable=True)  # set when Awaiting Client, cleared on resume
     # When the work was finished (Resolved or Closed); empty while the ticket is open. Kept by _track_resolved.
     resolved_at = Column(DateTime, nullable=True, index=True)
-    sla_breach_notified_at = Column(DateTime, nullable=True)  # guards against re-notifying every escalation cycle
+    sla_paused_seconds = Column(Integer, nullable=False, default=0, server_default="0")  # finished pauses, see sla.py
+    first_response_at = Column(DateTime, nullable=True)  # first staff answer, or when someone picked it up
+    # Guards against repeating a warning every escalation cycle: late first answer, late solution.
+    sla_response_notified_at = Column(DateTime, nullable=True)
+    sla_breach_notified_at = Column(DateTime, nullable=True)
+    external_message_id = Column(String(255), nullable=True, unique=True, index=True)  # email it was created from
     client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True, index=True)
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)  # null = auto-created (e.g. inbound email)
     assigned_to = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
@@ -519,6 +524,7 @@ class RecurringTicket(Base):
     travel_fee = Column(SAEnum(TravelFee, values_callable=lambda e: [m.value for m in e]), nullable=False, default=TravelFee.none)
     assigned_to = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     next_run = Column(DateTime, nullable=False)
+    anchor_day = Column(Integer, nullable=True)  # day of the month it was planned on; short months clamp it
     last_ticket_id = Column(String(32), nullable=True)
     consecutive_failures = Column(Integer, nullable=False, default=0, server_default="0")
     last_error = Column(String(500), nullable=True)
@@ -543,6 +549,7 @@ class RecurringInvoice(Base):
     notes = Column(Text, nullable=False, default="")
     auto_send = Column(Boolean, nullable=False, default=False)
     next_run = Column(DateTime, nullable=False)
+    anchor_day = Column(Integer, nullable=True)  # day of the month it was planned on; short months clamp it
     last_invoice_id = Column(String(32), nullable=True)
     consecutive_failures = Column(Integer, nullable=False, default=0, server_default="0")
     last_error = Column(String(500), nullable=True)
@@ -662,6 +669,8 @@ class ClientPortalUser(Base):
     password_hash = Column(String(255), nullable=False)
     active = Column(Boolean, nullable=False, default=True)
     must_change_password = Column(Boolean, nullable=False, default=True)
+    login_failed_attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    login_locked_until = Column(DateTime, nullable=True)
     sessions_revoked_ms = Column(BigInteger, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 

@@ -121,11 +121,21 @@ for img in "${IMAGES[@]}"; do
   fi
 done
 
+# The app keeps running while the new images are built: a failed build then costs no downtime.
+echo "==> Rebuilding images (no cache; the app stays up meanwhile)..."
+if ! $DC build --no-cache; then
+  # Some images may already be new. Put the old ones back, so a later restart can't mix versions.
+  for img in "${IMAGES[@]}"; do
+    if docker image inspect "${img}:previous" > /dev/null 2>&1; then
+      docker tag "${img}:previous" "${img}:latest"
+    fi
+  done
+  echo "ERROR: the build failed. The app is still running on the version it had. Fix the problem and run this again."
+  exit 1
+fi
+
 echo "==> Stopping containers (volumes preserved)..."
 $DC down
-
-echo "==> Rebuilding images (no cache)..."
-$DC build --no-cache
 
 echo "==> Cleaning up old build cache (previous images kept as :previous for recovery)..."
 docker builder prune -f > /dev/null

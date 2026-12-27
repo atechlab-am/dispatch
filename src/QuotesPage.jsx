@@ -1,4 +1,4 @@
-import { localDay } from "./helpers.js";
+import { lineAmount, localDay, taxOn } from "./helpers.js";
 import { taxOptions } from "./taxRates.js";
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -58,11 +58,12 @@ const STATUSES = ["Active", "All", "Draft", "Sent", "Approved", "Rejected", "Exp
 
 const ITEM_TYPES = ["Labor", "Material", "Service"];
 const EMPTY_LINE = { description: "", item_type: "Labor", qty: 1, unit_price: 0, amount: 0 };
-const EMPTY_QUOTE = {
+// A function: the date has to be today's when the form opens, not when the page was loaded.
+const emptyQuote = () => ({
   client_id: null, client_name: "", client_email: "", client_address: "", project_name: "",
   issue_date: localDay(new Date()),
   expiry_date: "", notes: "", tax_rate: 0, lines: [{ ...EMPTY_LINE }],
-};
+});
 
 function fmt(n) { return Number(n || 0).toFixed(2); }
 function fmtDate(d) { return d ? new Date(d + "T00:00:00").toLocaleDateString() : "—"; }
@@ -115,7 +116,7 @@ function SendEmailModal({ quote, showToast, onClose, onSent }) {
 export function QuoteEditor({ quote, clients = [], materials = [], onSave, onCancel, showToast }) {
   const isNew = !quote;
   const [form, setForm] = useState(() => {
-    if (!quote) return { ...EMPTY_QUOTE };
+    if (!quote) return emptyQuote();
     return {
       client_id: quote.client_id ?? null,
       client_name: quote.client_name,
@@ -129,6 +130,14 @@ export function QuoteEditor({ quote, clients = [], materials = [], onSave, onCan
       lines: quote.lines.length ? quote.lines.map(l => ({ description: l.description, item_type: l.item_type || "Labor", qty: l.qty, unit_price: l.unit_price, amount: l.amount })) : [{ ...EMPTY_LINE }],
     };
   });
+  // The form as last loaded from or saved on the server. Actions that work with the saved document (PDF, email,
+  // status) wait until the edits are saved: they would use old values, or throw the edits away.
+  const [baseline, setBaseline] = useState(form);
+  const dirty = JSON.stringify(form) !== JSON.stringify(baseline);
+  const whenSaved = (action) => {
+    if (dirty) { showToast("You have unsaved changes. Save them first.", "err"); return undefined; }
+    return action();
+  };
   const [saving, setSaving] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
   const [live, setLive] = useState(quote);
@@ -175,7 +184,7 @@ export function QuoteEditor({ quote, clients = [], materials = [], onSave, onCan
         }
         const qty = k === "qty" ? Number(raw) : Number(updated.qty);
         const up2 = k === "unit_price" ? Number(raw) : Number(updated.unit_price);
-        updated.amount = parseFloat((qty * up2).toFixed(2));
+        updated.amount = lineAmount(qty, up2);
         return updated;
       });
       return { ...p, lines };
@@ -188,7 +197,7 @@ export function QuoteEditor({ quote, clients = [], materials = [], onSave, onCan
         if (idx !== i) return l;
         const qty = Math.max(1, Math.round(Number(l.qty) || 1));
         const unit_price = Number(m.unit_price) || 0;
-        return { ...l, description: m.name, item_type: "Material", qty, unit_price, amount: parseFloat((qty * unit_price).toFixed(2)) };
+        return { ...l, description: m.name, item_type: "Material", qty, unit_price, amount: lineAmount(qty, unit_price) };
       });
       return { ...p, lines };
     });
@@ -201,7 +210,7 @@ export function QuoteEditor({ quote, clients = [], materials = [], onSave, onCan
         if (idx !== i) return l;
         const qty = 1;
         const unit_price = svc.type === "flat" ? (svc.base || 0) : (svc.rate || 0);
-        return { ...l, description: svc.name, item_type: "Service", qty, unit_price, amount: parseFloat((qty * unit_price).toFixed(2)) };
+        return { ...l, description: svc.name, item_type: "Service", qty, unit_price, amount: lineAmount(qty, unit_price) };
       });
       return { ...p, lines };
     });
@@ -212,7 +221,7 @@ export function QuoteEditor({ quote, clients = [], materials = [], onSave, onCan
   const removeLine = (i) => setForm(p => ({ ...p, lines: p.lines.filter((_, idx) => idx !== i) }));
 
   const subtotal = form.lines.reduce((s, l) => s + Number(l.amount || 0), 0);
-  const taxAmount = subtotal * Number(form.tax_rate || 0);
+  const taxAmount = taxOn(subtotal, form.tax_rate);
   const total = subtotal + taxAmount;
 
   const handleSubmit = async (e) => {
@@ -228,7 +237,10 @@ export function QuoteEditor({ quote, clients = [], materials = [], onSave, onCan
       const saved = isNew ? await createQuote(payload) : await updateQuote(quote.id, payload);
       setLive(saved);
       onSave(saved);
-    } catch { showToast("Failed to save quote.", "err"); }
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      showToast(typeof detail === "string" ? detail : "Failed to save quote.", "err");
+    }
     finally { setSaving(false); }
   };
 
@@ -279,12 +291,12 @@ export function QuoteEditor({ quote, clients = [], materials = [], onSave, onCan
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
             {!isNew && (
               <>
-                <Btn variant="ghost" small onClick={() => openPdfWithAuth(quotePdfUrl(quote.id))}>⬇ PDF</Btn>
+                <Btn variant="ghost" small onClick={() => whenSaved(() => openPdfWithAuth(quotePdfUrl(quote.id)))}>⬇ PDF</Btn>
                 {(live?.status === "Draft" || live?.status === "Sent") && (
-                  <Btn variant="secondary" small onClick={() => setShowEmail(true)}>✉ Send</Btn>
+                  <Btn variant="secondary" small onClick={() => whenSaved(() => setShowEmail(true))}>✉ Send</Btn>
                 )}
                 {live?.status === "Draft" && (
-                  <Btn variant="danger" small disabled={transitioning} onClick={() => handleTransition("Rejected")}>Reject</Btn>
+                  <Btn variant="danger" small disabled={transitioning} onClick={() => whenSaved(() => handleTransition("Rejected"))}>Reject</Btn>
                 )}
                 {live?.status === "Sent" && (
                   <>

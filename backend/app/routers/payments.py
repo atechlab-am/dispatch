@@ -95,7 +95,7 @@ def _handle_checkout_paid(session: dict) -> None:
         ).first():
             return
 
-        inv = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+        inv = db.query(Invoice).filter(Invoice.id == invoice_id).with_for_update(of=Invoice).first()
         if not inv:
             logger.error("Stripe payment %s references unknown invoice %s", payment_intent, invoice_id)
             return

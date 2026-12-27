@@ -34,8 +34,8 @@ vi.mock("../api/recurringInvoices.js", () => ({
   updateRecurringInvoice: vi.fn(), deleteRecurringInvoice: vi.fn(),
 }));
 
-import { attachTickets, getInvoice, listInvoices, listUnbilledTickets, sendInvoiceEmail, updateInvoice } from "../api/invoices.js";
-import { listRecurringInvoices } from "../api/recurringInvoices.js";
+import { attachTickets, createInvoice, getInvoice, listUnbilledTicketsForClient, listInvoices, listUnbilledTickets, sendInvoiceEmail, updateInvoice } from "../api/invoices.js";
+import { createRecurringInvoice, listRecurringInvoices } from "../api/recurringInvoices.js";
 
 const noop = () => {};
 
@@ -264,4 +264,99 @@ test("adding a ticket to a paid invoice: saving afterwards keeps the reopened st
   await screen.findByDisplayValue("[TKT-9] Labour");
   fireEvent.click(screen.getByText("Save Changes"));
   await waitFor(() => expect(updateInvoice).toHaveBeenCalledWith("INV-2026-00042", expect.objectContaining({ status: "Sent" })));
+});
+
+const INV = (over = {}) => ({
+  id: "INV-2026-00042", ticket_id: null, client_id: 1, client_name: "Acme Corp", client_email: "a@example.com",
+  client_address: "", status: "Draft", issue_date: "2026-06-01", due_date: "", notes: "", tax_rate: 0,
+  subtotal: 100, tax_amount: 0, total: 100, amount_paid: 0, balance: 100,
+  lines: [{ description: "Work", qty: 1, unit_price: 100, amount: 100 }], linked_tickets: [], ...over,
+});
+const open = (path, showToast = noop) => render(
+  <MemoryRouter initialEntries={[path]}>
+    <Routes>
+      <Route path="/invoices" element={<div>the list</div>} />
+      <Route path="/invoices/new" element={<InvoiceEditorRoute showToast={showToast} />} />
+      <Route path="/invoices/:invoiceId" element={<InvoiceEditorRoute showToast={showToast} />} />
+    </Routes>
+  </MemoryRouter>
+);
+
+test("saving after sending keeps the invoice Sent", async () => {
+  getInvoice.mockResolvedValueOnce(INV()).mockResolvedValueOnce(INV({ status: "Sent" }));
+  sendInvoiceEmail.mockResolvedValue({});
+  updateInvoice.mockReset();
+  updateInvoice.mockResolvedValue(INV({ status: "Sent" }));
+  open("/invoices/INV-2026-00042");
+
+  fireEvent.click(await screen.findByText("✉ Send"));
+  fireEvent.click(await screen.findByText("Send Invoice"));
+  expect(await screen.findByDisplayValue("Sent")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Save Changes"));
+
+  await waitFor(() => expect(updateInvoice).toHaveBeenCalledWith("INV-2026-00042", expect.objectContaining({ status: "Sent" })));
+});
+
+test("tickets can't be added while there are unsaved edits, so these are not lost", async () => {
+  getInvoice.mockResolvedValueOnce(INV());
+  listUnbilledTickets.mockResolvedValueOnce([{ id: "TKT-1", title: "Fix", created_at: "2026-06-01T00:00:00Z" }]);
+  attachTickets.mockReset();
+  const showToast = vi.fn();
+  open("/invoices/INV-2026-00042", showToast);
+
+  fireEvent.click(await screen.findByText("TKT-1"));
+  fireEvent.change(screen.getByDisplayValue("Work"), { target: { value: "More work" } });
+  fireEvent.click(screen.getByText("+ Add 1 Selected"));
+
+  expect(attachTickets).not.toHaveBeenCalled();
+  expect(showToast).toHaveBeenCalledWith("You have unsaved changes. Save them first.", "err");
+  expect(screen.getByDisplayValue("More work")).toBeInTheDocument();
+});
+
+test("a new invoice whose tickets can't be attached says so and opens, instead of just 'created'", async () => {
+  listUnbilledTicketsForClient.mockResolvedValue([{ id: "TKT-1", title: "Fix", created_at: "2026-06-01T00:00:00Z" }]);
+  createInvoice.mockResolvedValue(INV());
+  getInvoice.mockResolvedValueOnce(INV());
+  attachTickets.mockReset();
+  attachTickets.mockRejectedValue({ response: { data: { detail: "Ticket TKT-1 is already billed" } } });
+  const showToast = vi.fn();
+  open("/invoices/new", showToast);
+
+  fireEvent.change(await screen.findByPlaceholderText("Client name"), { target: { value: "Acme Corp" } });
+  fireEvent.click(await screen.findByText("TKT-1"));
+  fireEvent.click(screen.getByText("Create Invoice"));
+
+  expect(await screen.findByText("Invoice INV-2026-00042")).toBeInTheDocument();
+  expect(screen.getByDisplayValue("Work")).toBeInTheDocument();
+  expect(showToast).toHaveBeenCalledTimes(1);
+  expect(showToast.mock.calls[0]).toEqual([expect.stringContaining("already billed"), "err"]);
+});
+
+test("tickets ticked for one client are dropped when the client changes", async () => {
+  listUnbilledTicketsForClient.mockResolvedValue([{ id: "TKT-1", title: "Fix", created_at: "2026-06-01T00:00:00Z" }]);
+  open("/invoices/new");
+  const name = await screen.findByPlaceholderText("Client name");
+  fireEvent.change(name, { target: { value: "Acme Corp" } });
+  fireEvent.click(await screen.findByText("TKT-1"));
+  expect(screen.getByText(/will be attached/)).toBeInTheDocument();
+
+  fireEvent.change(name, { target: { value: "Beacon" } });
+  await waitFor(() => expect(screen.queryByText(/will be attached/)).not.toBeInTheDocument());
+});
+
+test("a recurring line with an amount but no text is refused, not dropped", async () => {
+  const showToast = vi.fn();
+  createRecurringInvoice.mockReset();
+  const { listClients } = await import("../api/clients.js");
+  listClients.mockResolvedValue([{ id: 1, name: "Acme", email: "a@example.com", address: "" }]);
+  render(<MemoryRouter><InvoicesPage showToast={showToast} /></MemoryRouter>);
+  fireEvent.click(screen.getByText("Recurring"));
+  fireEvent.click(await screen.findByText("+ New Schedule"));
+  fireEvent.change(screen.getByPlaceholderText("e.g. Acme Monthly Retainer"), { target: { value: "Retainer" } });
+  fireEvent.change(screen.getByDisplayValue("— Select client —"), { target: { value: "1" } });
+  fireEvent.change(screen.getByPlaceholderText("Unit price"), { target: { value: "50" } });
+  fireEvent.click(screen.getByText("Save"));
+
+  expect(showToast).toHaveBeenCalledWith("Every line with an amount needs a description.", "err");
+  expect(createRecurringInvoice).not.toHaveBeenCalled();
 });

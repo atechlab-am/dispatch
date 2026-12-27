@@ -39,7 +39,7 @@ vi.mock("../api/invoices.js", () => ({
   clientStatement: vi.fn().mockResolvedValue({ invoices: [], total_billed: 0, total_paid: 0, outstanding: 0 }),
 }));
 
-import { listClients, getClient, updateClient, deleteClient, getCompanySummary } from "../api/clients.js";
+import { listClients, getClient, createClient, updateClient, deleteClient, getCompanySummary } from "../api/clients.js";
 
 function renderClientsPage(props) {
   return render(<MemoryRouter><ClientsPage {...props} /></MemoryRouter>);
@@ -193,4 +193,33 @@ test("residential detail page shows and saves the full record", async () => {
   fireEvent.click(screen.getByText("Save"));
 
   await waitFor(() => expect(updateClient).toHaveBeenCalledWith(3, expect.objectContaining({ notes: "Updated notes" })));
+});
+
+test("editing a business keeps the name of the person on its first record, and renames the whole company", async () => {
+  const person = { ...BUSINESS_PRIMARY, name: "Jane Smith" };
+  getClient.mockResolvedValue(person);
+  listClients.mockResolvedValue([person]);
+  updateClient.mockReset();
+  updateClient.mockResolvedValue({ ...person, company: "Acme Inc" });
+  renderWithDetailRoute({ initialPath: "/clients/1", detailProps: { showToast: () => {}, features: {} } });
+
+  fireEvent.change(await screen.findByDisplayValue("Acme Corp"), { target: { value: "Acme Inc" } });
+  fireEvent.click(screen.getByText("Save Business"));
+
+  await waitFor(() => expect(updateClient).toHaveBeenCalledWith(1, expect.objectContaining({
+    name: "Jane Smith", company: "Acme Inc", rename_company: true,
+  })));
+});
+
+test("a business that can't be created says why", async () => {
+  listClients.mockResolvedValue([]);
+  createClient.mockRejectedValue({ response: { data: { detail: "Slug 'acme' is already in use by another client" } } });
+  const showToast = vi.fn();
+  renderClientsPage({ showToast });
+
+  fireEvent.click(await screen.findByText(/\+ .*Business/));
+  fireEvent.change(screen.getByPlaceholderText("Acme Corp"), { target: { value: "Acme" } });
+  fireEvent.click(screen.getByText("Create Business"));
+
+  await waitFor(() => expect(showToast).toHaveBeenCalledWith("Slug 'acme' is already in use by another client", "err"));
 });

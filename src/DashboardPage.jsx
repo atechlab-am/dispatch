@@ -17,9 +17,9 @@ const STATUS_COLOR   = {
   "Awaiting Client": "#7c3aed", "On Hold": "#64748b", "Resolved": brand.success, "Closed": brand.muted,
 };
 
-function slaCountdown(dueIso, createdIso) {
+function slaCountdown(dueIso, createdIso, pausedIso) {
   if (!dueIso) return null;
-  const now  = Date.now();
+  const now  = pausedIso ? new Date(pausedIso).getTime() : Date.now();   // the clock stands still while paused
   const due  = new Date(dueIso).getTime();
   const base = createdIso ? new Date(createdIso).getTime() : due - 86400000;
   const left  = due - now;
@@ -75,7 +75,7 @@ function GroupLabel({ children }) {
 }
 
 function TicketRow({ ticket, onSelect }) {
-  const sla = slaCountdown(ticket.sla_resolution_due, ticket.created_at);
+  const sla = slaCountdown(ticket.sla_resolution_due, ticket.created_at, ticket.sla_paused_at);
   const pc  = PRIORITY_COLOR[ticket.priority] || brand.muted;
   const pb  = PRIORITY_BG[ticket.priority]    || "#f3f4f6";
   const sc  = STATUS_COLOR[ticket.status]     || brand.muted;
@@ -110,7 +110,7 @@ function TicketRow({ ticket, onSelect }) {
           <div className="dispatch-pill" style={{ display: "flex", alignItems: "center", gap: 4, background: sla.breached ? "#fee2e2" : "#f8faff", border: `1px solid ${sla.color}44`, borderRadius: 20, padding: "2px 9px" }}>
             <div className="dispatch-pill" style={{ width: 6, height: 6, borderRadius: "50%", background: sla.color }} />
             <span style={{ fontSize: 10, fontWeight: 700, color: sla.color, whiteSpace: "nowrap" }}>
-              {sla.breached ? "BREACHED" : sla.label}
+              {sla.breached ? "BREACHED" : ticket.sla_paused_at ? `⏸ ${sla.label}` : sla.label}
             </span>
           </div>
           <div style={{ width: 80, height: 3, background: "#e5e7eb", borderRadius: "var(--dispatch-radius-sm)", overflow: "hidden" }}>
@@ -365,7 +365,7 @@ export default function DashboardPage({ user, onSelectTicket, onNavigate, showTo
         <Section
           title={`SLA at Risk (${sla_urgent.length})`}
           accent={sla_urgent.some(t => {
-            const s = slaCountdown(t.sla_resolution_due, t.created_at);
+            const s = slaCountdown(t.sla_resolution_due, t.created_at, t.sla_paused_at);
             return s?.breached;
           }) ? brand.danger : brand.amber}
           empty="No tickets with SLA warnings."

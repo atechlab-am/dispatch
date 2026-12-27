@@ -3,6 +3,10 @@ import client, { getRefreshToken } from "./client.js";
 export const listUsers = () =>
   client.get("/users").then((r) => r.data);
 
+// Names of all staff, for assigning and showing who does what. Open to technicians, unlike listUsers.
+export const listUserNames = () =>
+  client.get("/users/names").then((r) => r.data);
+
 export const createUser = (data) =>
   client.post("/users", data).then((r) => r.data);
 

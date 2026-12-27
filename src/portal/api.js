@@ -4,7 +4,7 @@ export const getClientBySlug   = (slug)  => client.get(`/portal/slug/${slug}`).t
 export const getPortalBrandingPublic = () => client.get("/portal-branding/public").then(r => r.data);
 export const portalLogin        = (data)  => client.post("/portal/auth/login", data).then(r => r.data);
 export const portalRefresh      = (data)  => client.post("/portal/auth/refresh", data).then(r => r.data);
-export const portalLogout       = ()      => client.post("/portal/auth/logout");
+export const portalLogout       = ()      => client.post("/portal/auth/logout", {}, { withRefreshToken: true }); // this device only
 export const portalMe           = ()      => client.get("/portal/auth/me").then(r => r.data);
 // Sends this session's refresh token so the server keeps it and signs out the other sessions.
 export const portalChangePassword = (data) =>

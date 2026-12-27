@@ -15,14 +15,15 @@
 - PDF export per ticket; CSV bulk export (admin only)
 - **SLA tracking** — response and resolution deadlines per priority:
   - Urgent: 1h / 4h (wall-clock, 24/7)
-  - High: 4h / 8h · Medium: 8h / 24h · Low: 24h / 72h (business hours Mon–Fri, weekends skipped)
+  - High: 4h / 8h · Medium: 8h / 24h · Low: 24h / 72h (weekends in the office time zone are skipped)
 - Countdown badges on ticket list; dual progress bar in ticket editor
-- SLA pauses automatically when status is set to Awaiting Client or On Hold; resumes and extends deadlines when work restarts
-- **SLA-breach escalation** — a background check notifies the assignee (or all admins, if unassigned) once a ticket breaches its response or resolution deadline; never re-notifies for the same still-open breach
+- The SLA clock stops while a ticket is Awaiting Client, On Hold, Resolved or Closed; the deadlines move by that time when work restarts
+- The response counts as given at the first public staff comment, or when the ticket leaves Open, whichever comes first. The editor shows when that was and whether it was late
+- **SLA-breach escalation** — a background check notifies the assignee (or all admins, if unassigned) once when the first answer is late and once when the solution is late; never twice for the same deadline
 - Playbook section in ticket editor surfaces matched documents by ticket type
 - **Activity/audit log** — immutable trail of who changed status, assignee, price, or other fields, and when; separate from Comments, no edit/delete
 - **Live time tracking** — start/stop timer in the Hours Log section as an alternative to manual entry; one running timer per ticket
-- **Email-to-ticket** — clients replying to a ticket notification email have their reply threaded onto the ticket automatically; unmatched inbound emails create a new ticket (optional — requires `INBOUND_EMAIL_SECRET`, safely disabled if unset). Auto-replies and bounces are ignored, oversized or over-long mail is bounded, and one sender is capped at 10 new tickets per hour
+- **Email-to-ticket** — clients replying to a ticket notification email have their reply threaded onto the ticket automatically; unmatched inbound emails create a new ticket, linked to the client with that address, and admins are notified. A reply to a Resolved ticket reopens it; a Closed ticket stays closed and staff are told (optional — requires `INBOUND_EMAIL_SECRET`, safely disabled if unset). Auto-replies and bounces are ignored, oversized or over-long mail is bounded, and one sender is capped at 10 new tickets per hour
 - **Canned responses** — insert a reusable snippet into the comment box; the library is managed by admins from Settings
 - **Materials Used** — log parts/materials consumed on a ticket alongside Hours Log: search the Materials catalog or type a new name, set quantity, get an autofilled editable unit price. Billing/reference only (no inventory tracking); rolls into the ticket total, PDF export, CSV export, and invoice conversion, same as service lines and hour logs
 - **Work Location** (On-Site / Remote) and **Needs Scheduling** — two independent fields in the ticket editor's Scheduling section. Work Location is purely descriptive; Needs Scheduling controls whether the ticket appears in the Schedule tab's "Unscheduled Tickets" sidebar. Picking Remote on a brand-new ticket auto-defaults Needs Scheduling to No (a remote ticket usually doesn't need a technician dispatched), but this is only a one-time default at creation — editing Work Location on an existing ticket never silently changes an already-set Needs Scheduling value, since a remote ticket may still need a call booked
@@ -48,6 +49,7 @@
 
 ### Clients
 - Business and residential client directory with add, edit, delete, and search
+- Renaming a company renames it on all its contacts; the name of another company is refused
 - Business model: a company is a group of client records sharing the same company name; the primary record (lowest ID) holds company-level info; additional records are contacts
 - New Ticket modal picks company first, then contact within that company
 - **Client detail pages** — clicking a business or residential row on the Clients list opens a dedicated page (own URL, `/clients/:id`) instead of expanding inline, matching how Tickets work. A business's page shows its company info, a ticket/invoice summary aggregated across every contact in the company, and an editable contacts table; a residential client's page shows a single editable record
