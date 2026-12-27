@@ -6,6 +6,22 @@
 - Inbound-email replies from an address other than the ticket's client email are now stored as internal (staff-only) comments instead of client-visible ones, and replies per ticket are capped at 20 per hour regardless of sender. The URL-path secret is unchanged.
 - Portal login now runs a dummy bcrypt check for unknown emails (no timing-based account enumeration) and matches the email case-insensitively. Per-account lockout is still open.
 
+## [1.76.1] — 2026-12-27
+
+### Fixed — Quebec tax rate
+- The 14.975% rate was stored as 14.98%, printed that way on quotes and invoices, and used when totals were computed
+  again (adding a ticket to an invoice, recurring invoices): 5 cents too much per $1,000. Tax rates now keep 5
+  decimals. Migration `0056` corrects stored rates; amounts on existing documents are not changed.
+- The tax dropdown shows a saved rate that is not one of the presets instead of "No tax".
+
+### Fixed — ticket autosave
+- A failed autosave was invisible. The editor now says that changes are not saved, tries again every 15 seconds when
+  the server can't be reached, and has a "Try again" button. The same goes for a ticket without a title.
+- An edit made less than 3 seconds before leaving the ticket was lost. It is now saved on the way out.
+- Two people editing one ticket silently undid each other's changes. The second save is now refused, and the editor
+  offers to load the latest version or replace it. API: tickets have a `revision`; send it back as
+  `expected_revision` in `PUT /api/tickets/{id}` to get a 409 instead of overwriting. It is optional.
+
 ## [1.76.0] — 2026-12-22
 
 ### Added — API keys for scripts and AI agents

@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { vi } from "vitest";
 
 vi.mock("../api/tickets.js", () => ({
@@ -350,4 +350,145 @@ test("Delete Ticket only renders when an onDelete handler is passed (admins only
 
   render(<TicketEditor ticket={baseTicket()} onSave={vi.fn()} showToast={() => {}} />);
   expect(screen.queryByText("Delete Ticket")).not.toBeInTheDocument();
+});
+
+describe("Autosave keeps edits safe", () => {
+  const fail = (status) => Object.assign(new Error("save failed"), { status });
+  const setTitle = (value) => fireEvent.change(screen.getByDisplayValue(/work order|^Edit/), { target: { value } });
+  const ticketR1 = () => ({ ...baseTicket(), revision: "r1" });
+
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => { window.confirm.mockRestore?.(); vi.useRealTimers(); });
+  const wait = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  test("a failed autosave is shown, retried by itself, and clears once it works", async () => {
+    const onSave = vi.fn().mockRejectedValueOnce(fail(undefined)).mockResolvedValue({ revision: "r2" });
+    render(<TicketEditor ticket={ticketR1()} onSave={onSave} showToast={() => {}} />);
+    setTitle("Edit 1");
+    await wait(3000);
+    expect(screen.getByRole("alert")).toHaveTextContent("Your changes are not saved.");
+    await wait(15000);
+    expect(onSave).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a rejected change is not retried in a loop, but Try again works", async () => {
+    const onSave = vi.fn().mockRejectedValue(fail(422));
+    render(<TicketEditor ticket={ticketR1()} onSave={onSave} showToast={() => {}} />);
+    setTitle("Edit 1");
+    await wait(60000);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText("Try again"));
+    await wait(0);
+    expect(onSave).toHaveBeenCalledTimes(2);
+  });
+
+  test("leaving within 3 seconds still saves the edit", async () => {
+    const onSave = vi.fn().mockResolvedValue({ revision: "r2" });
+    const { unmount } = render(<TicketEditor ticket={ticketR1()} onSave={onSave} showToast={() => {}} />);
+    setTitle("Edit 1");
+    unmount();
+    await wait(0);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ title: "Edit 1" }), true);
+  });
+
+  test("leaving without edits saves nothing", async () => {
+    const onSave = vi.fn();
+    const { unmount } = render(<TicketEditor ticket={ticketR1()} onSave={onSave} showToast={() => {}} />);
+    unmount();
+    await wait(5000);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  test("a save that fails after leaving is reported", async () => {
+    const showToast = vi.fn();
+    const { unmount } = render(<TicketEditor ticket={ticketR1()} onSave={vi.fn().mockRejectedValue(fail(500))} showToast={showToast} />);
+    setTitle("Edit 1");
+    unmount();
+    await wait(0);
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining("were not saved"), "err");
+  });
+
+  test("the back button saves first, and asks before dropping edits that can't be saved", async () => {
+    const onBack = vi.fn();
+    const onSave = vi.fn().mockRejectedValueOnce(fail(500)).mockRejectedValueOnce(fail(500)).mockResolvedValue({ revision: "r2" });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<TicketEditor ticket={ticketR1()} onSave={onSave} onBack={onBack} showToast={() => {}} />);
+    setTitle("Edit 1");
+    fireEvent.click(screen.getByLabelText("Back to tickets"));
+    await wait(0);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(onBack).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByLabelText("Back to tickets"));
+    await wait(0);
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  test("saves run one at a time, each with the revision of the one before", async () => {
+    let finishFirst;
+    const onSave = vi.fn()
+      .mockImplementationOnce(() => new Promise((res) => { finishFirst = () => res({ revision: "r2" }); }))
+      .mockResolvedValue({ revision: "r3" });
+    render(<TicketEditor ticket={ticketR1()} onSave={onSave} showToast={() => {}} />);
+    setTitle("Edit 1");
+    await wait(3000);
+    setTitle("Edit 2");
+    await wait(4000);
+    expect(onSave).toHaveBeenCalledTimes(1);      // the second waits for the first
+    finishFirst();
+    await wait(0);
+    expect(onSave.mock.calls.map(([v]) => [v.title, v.revision])).toEqual([["Edit 1", "r1"], ["Edit 2", "r2"]]);
+  });
+
+  test("a conflict stops autosave until the user chooses to replace the other version", async () => {
+    const onSave = vi.fn().mockRejectedValueOnce(fail(409)).mockResolvedValue({ revision: "r9" });
+    render(<TicketEditor ticket={ticketR1()} onSave={onSave} showToast={() => {}} />);
+    setTitle("Edit 1");
+    await wait(3000);
+    expect(screen.getByRole("alert")).toHaveTextContent("changed somewhere else");
+    setTitle("Edit 2");
+    await wait(30000);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText("Replace with mine"));
+    await wait(0);
+    const [value] = onSave.mock.calls[1];
+    expect([value.title, value.revision]).toEqual(["Edit 2", undefined]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("loading the latest version drops the edits instead of saving them", async () => {
+    const onSave = vi.fn().mockRejectedValue(fail(409));
+    const onReload = vi.fn().mockResolvedValue(true);
+    const { unmount } = render(<TicketEditor ticket={ticketR1()} onSave={onSave} onReload={onReload} showToast={() => {}} />);
+    setTitle("Edit 1");
+    await wait(3000);
+    fireEvent.click(screen.getByText("Load latest version"));
+    await wait(0);
+    unmount();
+    await wait(5000);
+    expect(onReload).toHaveBeenCalled();
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  test("an empty title is reported as not saved", async () => {
+    const onSave = vi.fn();
+    render(<TicketEditor ticket={ticketR1()} onSave={onSave} showToast={() => {}} />);
+    setTitle("");
+    await wait(3000);
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("needs a title");
+  });
+
+  test("deleting a ticket with unsaved edits does not try to save it afterwards", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const onSave = vi.fn();
+    const { unmount } = render(<TicketEditor ticket={ticketR1()} onSave={onSave} onDelete={vi.fn().mockResolvedValue()} showToast={() => {}} />);
+    setTitle("Edit 1");
+    fireEvent.click(screen.getByText("Delete Ticket"));
+    unmount();
+    await wait(5000);
+    expect(onSave).not.toHaveBeenCalled();
+  });
 });

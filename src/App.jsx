@@ -31,6 +31,7 @@ import { getSetupStatus } from "./api/setup.js";
 import AppNew from "./AppNew.jsx";
 import { BrandingProvider, useBranding } from "./branding.jsx";
 import { openHtmlWindow } from "./printWindow.js";
+import { useAutoSave } from "./useAutoSave.js";
 
 // ─── Brand tokens ─────────────────────────────────────────────────────────────
 const brand = {
@@ -80,6 +81,7 @@ function slaStatus(dueIso, createdIso, priority) {
 // ─── API shape ↔ editor shape mappers ────────────────────────────────────────
 const apiToEditor = (t) => ({
   id:                t.id,
+  revision:          t.revision,
   createdAt:         t.created_at?.split("T")[0] ?? "",
   createdAtIso:      t.created_at ?? null,
   slaResponseDue:    t.sla_response_due ?? null,
@@ -135,6 +137,7 @@ const apiToEditor = (t) => ({
 });
 
 const editorToApi = (t) => ({
+  expected_revision: t.revision,
   client_id:     t.clientId ?? null,
   assigned_to:   t.assignedTo ?? null,
   ticket_type:   t.ticketType,
@@ -1668,11 +1671,10 @@ const AttachmentsSection = ({ ticketId, currentUser }) => {
 };
 
 // ─── Ticket editor ────────────────────────────────────────────────────────────
-export const TicketEditor = ({ ticket, onSave, onBack, onDelete, saving, onCreateInvoice, users, currentUser, onTemplateSaved, showToast, clients = [], onClientUpdated, features, materials = [] }) => {
+export const TicketEditor = ({ ticket, onSave, onBack, onDelete, onReload, saving, onCreateInvoice, users, currentUser, onTemplateSaved, showToast, clients = [], onClientUpdated, features, materials = [] }) => {
   const branding = useBranding();
   const [t, setT] = useState(ticket);
   const [savingTpl, setSavingTpl] = useState(false);
-  const [autoSaveStatus, setAutoSaveStatus] = useState(null); // null | "pending" | "saving" | "saved"
   const [holdModal, setHoldModal] = useState(false);
   const [holdJustification, setHoldJustification] = useState("");
   const [postingHold, setPostingHold] = useState(false);
@@ -1680,7 +1682,6 @@ export const TicketEditor = ({ ticket, onSave, onBack, onDelete, saving, onCreat
   const [converting, setConverting] = useState(false);
   const [openMaterialRow, setOpenMaterialRow] = useState(null);
   const [openServiceRow, setOpenServiceRow] = useState(null);
-  const autoSaveTimer = useRef(null);
   const isNew = !ticket.id;
   const RESOLVED_STATUSES = ["Resolved", "Closed"];
 
@@ -1815,44 +1816,33 @@ export const TicketEditor = ({ ticket, onSave, onBack, onDelete, saving, onCreat
   };
   // ── end client picker ──
 
-  // Autosave: 3s after any change on existing tickets. Shows "pending" the
-  // instant a field changes (e.g. Status/Priority/Assignee in the header),
-  // not just once the debounced save actually fires — previously there was
-  // no visible indication at all during the 3s window, so navigating away
-  // or reloading right after a header-field change looked like the edit was
-  // silently discarded even though it would have autosaved a moment later.
-  const isFirstRender = useRef(true);
-  useEffect(() => {
-    if (isNew) return;
-    if (isFirstRender.current) { isFirstRender.current = false; return; }
-    setAutoSaveStatus("pending");
-    clearTimeout(autoSaveTimer.current);
-    autoSaveTimer.current = setTimeout(async () => {
-      if (!t.title?.trim()) return;
-      setAutoSaveStatus("saving");
-      try {
-        await onSave(t, true);
-        setAutoSaveStatus("saved");
-        setTimeout(() => setAutoSaveStatus(null), 2000);
-      } catch {
-        setAutoSaveStatus(null);
-      }
-    }, 3000);
-    return () => clearTimeout(autoSaveTimer.current);
-  }, [t]);
+  const { status: autoSaveStatus, save, overwrite, setAbandoned, isDirty } = useAutoSave({
+    value: t,
+    revision: ticket.revision,
+    enabled: !isNew,
+    onSave,
+    onLost: () => showToast?.(`Your last changes to ${ticket.id} were not saved.`, "err"),
+  });
 
-  // Warn on tab close/reload while a change hasn't autosaved yet — closes the
-  // window where a pending edit could otherwise be lost silently.
-  useEffect(() => {
-    const handler = (e) => {
-      if (autoSaveStatus === "pending" || autoSaveStatus === "saving") {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [autoSaveStatus]);
+  const handleBack = async () => {
+    // Save first, so the list that opens next already shows the change.
+    if (!isNew && isDirty() && !(await save())) {
+      if (!window.confirm("Your last changes are not saved. Leave without them?")) return;
+      setAbandoned(true);
+    }
+    onBack?.();
+  };
+
+  const handleDeleteClick = async () => {
+    if (!window.confirm("Delete this ticket? This cannot be undone.")) return;
+    setAbandoned(true);   // nothing left to save once it is gone
+    if ((await onDelete(t.id)) === false) setAbandoned(false);
+  };
+
+  const handleLoadLatest = async () => {
+    setAbandoned(true);
+    if ((await onReload?.()) === false) setAbandoned(false);
+  };
 
   const handleSaveAsTemplate = async () => {
     const name = window.prompt("Template name:", t.title || "New Template");
@@ -1934,7 +1924,7 @@ export const TicketEditor = ({ ticket, onSave, onBack, onDelete, saving, onCreat
         // Non-critical lookup — fall through to the normal save.
       }
     }
-    onSave(t);
+    save(false);
   };
 
   const handleConvertConfirm = async () => {
@@ -1948,13 +1938,13 @@ export const TicketEditor = ({ ticket, onSave, onBack, onDelete, saving, onCreat
     } finally {
       setConverting(false);
       setConvertPrompt(null);
-      onSave(t);
+      save(false);
     }
   };
 
   const handleDismissConvertPrompt = () => {
     setConvertPrompt(null);
-    onSave(t);
+    save(false);
   };
 
   return (
@@ -1999,7 +1989,7 @@ export const TicketEditor = ({ ticket, onSave, onBack, onDelete, saving, onCreat
       )}
       <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:20, gap:12 }}>
         <div style={{ display:"flex", alignItems:"center", gap:12 }}>
-          <button onClick={onBack} style={{ background:"none", border:`1px solid ${brand.border}`, color:brand.blue, cursor:"pointer", fontSize:18, borderRadius: "var(--dispatch-radius-md)", width:36, height:36, display:"flex", alignItems:"center", justifyContent:"center" }}>←</button>
+          <button onClick={handleBack} aria-label="Back to tickets" style={{ background:"none", border:`1px solid ${brand.border}`, color:brand.blue, cursor:"pointer", fontSize:18, borderRadius: "var(--dispatch-radius-md)", width:36, height:36, display:"flex", alignItems:"center", justifyContent:"center" }}>←</button>
           <div>
             <div style={{ display:"flex", alignItems:"center", gap:10 }}>
               <div style={{ fontWeight:800, fontSize:18, color:brand.text, fontFamily:"monospace" }}>{t.id}</div>
@@ -2014,11 +2004,27 @@ export const TicketEditor = ({ ticket, onSave, onBack, onDelete, saving, onCreat
           {autoSaveStatus === "pending" && <span style={{ fontSize:12, color:"#b45309", fontWeight:600 }}>● Unsaved changes…</span>}
           {autoSaveStatus === "saving" && <span style={{ fontSize:12, color:brand.muted }}>Saving…</span>}
           {autoSaveStatus === "saved" && <span style={{ fontSize:12, color:"#16a34a", fontWeight:600 }}>✓ Saved</span>}
+          {["error","untitled","conflict"].includes(autoSaveStatus) && <span style={{ fontSize:12, color:"#b91c1c", fontWeight:700 }}>✕ Not saved</span>}
           <Btn onClick={handleSaveAsTemplate} variant="ghost" disabled={savingTpl}>{savingTpl ? "Saving…" : "Save as Template"}</Btn>
           <Btn onClick={()=>printTicket(t, branding)} variant="secondary">🖨 Export PDF</Btn>
           <Btn onClick={handleSaveClick} variant="accent" disabled={saving}>{saving ? "Saving…" : "✓ Save Ticket"}</Btn>
         </div>
       </div>
+
+      {["error","untitled","conflict"].includes(autoSaveStatus) && (
+        <div role="alert" style={{ background:"#fef2f2", border:"1px solid #fca5a5", color:"#7f1d1d", borderRadius: "var(--dispatch-radius-md)", padding:"12px 16px", marginBottom:16, display:"flex", gap:12, alignItems:"center", flexWrap:"wrap", fontSize:13 }}>
+          <div style={{ flex:"1 1 320px" }}>
+            {autoSaveStatus === "error" && <><strong>Your changes are not saved.</strong> Keep this page open until they are.</>}
+            {autoSaveStatus === "untitled" && <><strong>Your changes are not saved.</strong> The ticket needs a title.</>}
+            {autoSaveStatus === "conflict" && <><strong>This ticket was changed somewhere else after you opened it.</strong> Your changes are not saved. Load the latest version (your unsaved changes are lost), or replace it with yours.</>}
+          </div>
+          {autoSaveStatus === "error" && <Btn small onClick={() => save()}>Try again</Btn>}
+          {autoSaveStatus === "conflict" && <>
+            <Btn small variant="secondary" onClick={handleLoadLatest}>Load latest version</Btn>
+            <Btn small variant="danger" onClick={overwrite}>Replace with mine</Btn>
+          </>}
+        </div>
+      )}
 
       <div style={{ background:brand.surface, border:`1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-lg)", padding:"14px 18px", marginBottom:20, display:"grid", gridTemplateColumns:"auto auto 1fr 1fr 1fr", gap:16, alignItems:"center" }}>
         <div>
@@ -2309,7 +2315,7 @@ export const TicketEditor = ({ ticket, onSave, onBack, onDelete, saving, onCreat
           )}
           {onDelete && (
             <div style={{ marginTop:8, display:"flex", justifyContent:"flex-end" }}>
-              <Btn onClick={()=>{ if(window.confirm("Delete this ticket? This cannot be undone.")) onDelete(t.id); }} variant="danger" small>Delete Ticket</Btn>
+              <Btn onClick={handleDeleteClick} variant="danger" small>Delete Ticket</Btn>
             </div>
           )}
         </div>
@@ -2528,6 +2534,20 @@ const TicketEditorRoute = ({ saving, onSave, onDelete, onCreateInvoice, users, c
   const [ticket, setTicket] = useState(null);
   const [loading, setLoading] = useState(true);
   const [materials, setMaterials] = useState([]);
+  const [loadCount, setLoadCount] = useState(0);
+
+  // Replaces the open editor with the ticket as it is on the server now.
+  const handleReload = async () => {
+    try {
+      const data = await getTicket(ticketId);
+      setTicket(apiToEditor(data));
+      setLoadCount(n => n + 1);
+      return true;
+    } catch {
+      showToast("Failed to load the ticket.", "err");
+      return false;
+    }
+  };
 
   useEffect(() => {
     setLoading(true);
@@ -2544,7 +2564,9 @@ const TicketEditorRoute = ({ saving, onSave, onDelete, onCreateInvoice, users, c
 
   return (
     <TicketEditor
+      key={`${ticket.id}-${loadCount}`}
       ticket={ticket}
+      onReload={handleReload}
       onSave={onSave}
       onBack={onBack}
       onDelete={onDelete}
@@ -2731,15 +2753,16 @@ export default function App() {
   const handleSave = async (editorTicket, silent = false) => {
     if (!silent) setSaving(true);
     try {
-      await updateTicket(editorTicket.id, editorToApi(editorTicket));
+      const saved = await updateTicket(editorTicket.id, editorToApi(editorTicket));
       if (!silent) {
         showToast("Ticket saved.", "ok");
         navigate("/tickets");
         loadList();
       }
-    } catch {
+      return saved;
+    } catch (e) {
       if (!silent) showToast("Failed to save ticket.", "err");
-      throw new Error("save failed");
+      throw Object.assign(new Error("save failed"), { status: e.response?.status });
     } finally {
       if (!silent) setSaving(false);
     }
@@ -2753,6 +2776,7 @@ export default function App() {
       loadList();
     } catch {
       showToast("Failed to delete ticket.", "err");
+      return false;
     }
   };
 

@@ -82,6 +82,9 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
      $BASE/tickets/TKT-2026-00042/comments
 ```
 
+`PUT /tickets/{id}` replaces the whole ticket. To avoid undoing a change someone made since you read it, send the
+ticket's `revision` back as `expected_revision`: you get a 409 if it changed in between. Without it, your version wins.
+
 Python:
 
 ```python

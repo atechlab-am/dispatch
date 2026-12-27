@@ -275,3 +275,68 @@ def test_technician_cannot_delete_ticket(client, admin_headers, tech_headers):
     r = client.delete(f"/api/tickets/{tid}", headers=tech_headers)
     assert r.status_code == 403
     assert client.get(f"/api/tickets/{tid}", headers=admin_headers).status_code == 200
+
+
+# ── conflicting edits ─────────────────────────────────────────────────────────
+
+def _new_ticket(client, headers, **over):
+    return client.post("/api/tickets", json={**TICKET_BASE, **over}, headers=headers).json()
+
+
+def _put(client, headers, tid, **over):
+    return client.put(f"/api/tickets/{tid}", json={**TICKET_BASE, **over}, headers=headers)
+
+
+def test_update_from_an_old_copy_is_refused_and_changes_nothing(client, admin_headers, tech_headers):
+    t = _new_ticket(client, admin_headers)
+    first = _put(client, tech_headers, t["id"], title="Theirs", expected_revision=t["revision"])
+    assert first.status_code == 200
+    assert _put(client, admin_headers, t["id"], description="Mine", expected_revision=t["revision"]).status_code == 409
+    now = client.get(f"/api/tickets/{t['id']}", headers=admin_headers).json()
+    assert (now["title"], now["description"]) == ("Theirs", TICKET_BASE["description"])
+
+
+def test_consecutive_updates_follow_the_returned_revision(client, admin_headers):
+    t = _new_ticket(client, admin_headers)
+    rev = t["revision"]
+    for title in ("One", "Two", "Three"):
+        r = _put(client, admin_headers, t["id"], title=title, expected_revision=rev)
+        assert r.status_code == 200, r.text
+        assert r.json()["revision"] != rev
+        rev = r.json()["revision"]
+    assert client.get(f"/api/tickets/{t['id']}", headers=admin_headers).json()["revision"] == rev
+
+
+def test_change_in_a_child_row_is_a_conflict(client, admin_headers):
+    t = _new_ticket(client, admin_headers)
+    log = {**TICKET_BASE["hour_logs"][0], "hours": 3}
+    assert _put(client, admin_headers, t["id"], hour_logs=[log], expected_revision=t["revision"]).status_code == 200
+    assert _put(client, admin_headers, t["id"], title="x", expected_revision=t["revision"]).status_code == 409
+
+
+def test_repeating_a_save_whose_answer_was_lost_is_not_a_conflict(client, admin_headers):
+    t = _new_ticket(client, admin_headers)
+    for _ in range(2):
+        assert _put(client, admin_headers, t["id"], title="Once", expected_revision=t["revision"]).status_code == 200
+
+
+def test_update_without_a_revision_still_overwrites(client, admin_headers):
+    t = _new_ticket(client, admin_headers)
+    assert _put(client, admin_headers, t["id"], title="One").status_code == 200
+    assert _put(client, admin_headers, t["id"], title="Two").status_code == 200
+
+
+def test_background_changes_and_the_timer_are_not_conflicts(client, admin_headers):
+    """SLA and billing write to the ticket too, and the timer adds rows a save never touches."""
+    from datetime import date, datetime, timezone
+    from app.models.models import HourLog, Ticket
+    import app.database as database
+    t = _new_ticket(client, admin_headers)
+    db = database.SessionLocal()
+    row = db.get(Ticket, t["id"])
+    row.sla_breach_notified_at = datetime.now(timezone.utc)
+    row.billing_status = "invoiced"
+    db.add(HourLog(ticket_id=t["id"], date=date.today(), hours=1, rate=110, started_at=datetime.now(timezone.utc)))
+    db.commit()
+    db.close()
+    assert _put(client, admin_headers, t["id"], title="x", expected_revision=t["revision"]).status_code == 200

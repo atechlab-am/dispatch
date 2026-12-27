@@ -16,10 +16,11 @@ from ..database import get_db
 from .. import csvutil
 from ..ids import next_id
 from ..models.models import User, Ticket, ServiceLine, HourLog, TicketMaterial, TicketStatus, ACTIVE_TICKET_STATUSES
-from ..schemas import TicketIn, TicketOut, TicketsPage, TicketListItem
+from ..schemas import TicketIn, TicketUpdate, TicketOut, TicketsPage, TicketListItem
 from ..security import get_current_user, require_admin
 from .. import email as mailer
 from ..audit import write_audit, actor_of
+from ..ticket_revision import ticket_revision
 from ..notifications import create_notification
 
 from ..sqlutil import contains
@@ -372,13 +373,17 @@ def get_ticket(
 @router.put("/{ticket_id}", response_model=TicketOut)
 def update_ticket(
     ticket_id: str,
-    body: TicketIn,
+    body: TicketUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
+    # Locked until commit, so two saves at the same moment can't both pass the revision check.
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).with_for_update(key_share=True).first()
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
+    # A body equal to what is stored is a repeat of a save whose answer got lost, not a conflict.
+    if body.expected_revision and ticket.revision not in (body.expected_revision, ticket_revision(body)):
+        raise HTTPException(status_code=409, detail="This ticket was changed after you opened it")
 
     prev_status = ticket.status.value if hasattr(ticket.status, "value") else ticket.status
     new_status = body.status.value if hasattr(body.status, "value") else body.status

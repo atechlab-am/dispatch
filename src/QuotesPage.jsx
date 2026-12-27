@@ -1,3 +1,4 @@
+import { taxOptions } from "./taxRates.js";
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -53,13 +54,6 @@ const STATUS_COLORS = {
 };
 
 const STATUSES = ["Active", "All", "Draft", "Sent", "Approved", "Rejected", "Expired"];
-const TAX_PRESETS = [
-  { label: "No tax (0%)", value: 0 },
-  { label: "QC (14.975%)", value: 0.14975 },
-  { label: "ON (13%)", value: 0.13 },
-  { label: "BC (12%)", value: 0.12 },
-  { label: "AB (5% GST)", value: 0.05 },
-];
 
 const ITEM_TYPES = ["Labor", "Material", "Service"];
 const EMPTY_LINE = { description: "", item_type: "Labor", qty: 1, unit_price: 0, amount: 0 };
@@ -361,7 +355,7 @@ export function QuoteEditor({ quote, clients = [], materials = [], onSave, onCan
               <div>
                 <FieldLabel>Tax</FieldLabel>
                 <select style={inp} disabled={!canEdit} value={form.tax_rate} onChange={e => up("tax_rate", e.target.value)}>
-                  {TAX_PRESETS.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+                  {taxOptions(form.tax_rate).map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
                 </select>
               </div>
               <div>

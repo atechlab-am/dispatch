@@ -181,6 +181,11 @@ class Ticket(Base):
     audit_logs = relationship("AuditLog", back_populates="ticket", cascade="all, delete-orphan", order_by="AuditLog.created_at")
     appointments = relationship("Appointment", back_populates="ticket", cascade="all, delete-orphan", order_by="Appointment.start_at")
 
+    @property
+    def revision(self) -> str:
+        from ..ticket_revision import ticket_revision
+        return ticket_revision(self)
+
 
 class InvoiceStatus(str, enum.Enum):
     draft = "Draft"
@@ -238,7 +243,7 @@ class Quote(Base):
     expiry_date = Column(Date, nullable=True)
     notes = Column(Text, nullable=False, default="")
     subtotal = Column(Numeric(12, 2), nullable=False, default=0)
-    tax_rate = Column(Numeric(5, 4), nullable=False, default=0)
+    tax_rate = Column(Numeric(6, 5), nullable=False, default=0)
     tax_amount = Column(Numeric(12, 2), nullable=False, default=0)
     total = Column(Numeric(12, 2), nullable=False, default=0)
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
@@ -289,7 +294,7 @@ class Invoice(Base):
     due_date = Column(Date, nullable=True)
     notes = Column(Text, nullable=False, default="")
     subtotal = Column(Numeric(12, 2), nullable=False, default=0)
-    tax_rate = Column(Numeric(5, 4), nullable=False, default=0)  # e.g. 0.14975 for QC
+    tax_rate = Column(Numeric(6, 5), nullable=False, default=0)  # e.g. 0.14975 for QC
     tax_amount = Column(Numeric(12, 2), nullable=False, default=0)
     total = Column(Numeric(12, 2), nullable=False, default=0)
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc), index=True)
@@ -521,7 +526,7 @@ class RecurringInvoice(Base):
     client_name = Column(String(255), nullable=False, default="")
     client_email = Column(String(255), nullable=False, default="")
     client_address = Column(Text, nullable=False, default="")
-    tax_rate = Column(Numeric(5, 4), nullable=False, default=0)
+    tax_rate = Column(Numeric(6, 5), nullable=False, default=0)
     notes = Column(Text, nullable=False, default="")
     auto_send = Column(Boolean, nullable=False, default=False)
     next_run = Column(DateTime, nullable=False)

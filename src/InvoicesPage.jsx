@@ -1,3 +1,4 @@
+import { taxOptions } from "./taxRates.js";
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -55,13 +56,6 @@ const STATUS_COLORS = {
 };
 
 const STATUSES = ["Active", "All", "Draft", "Sent", "Paid", "Void"];
-const TAX_PRESETS = [
-  { label: "No tax (0%)", value: 0 },
-  { label: "QC (14.975%)", value: 0.14975 },
-  { label: "ON (13%)", value: 0.13 },
-  { label: "BC (12%)", value: 0.12 },
-  { label: "AB (5% GST)", value: 0.05 },
-];
 const PAYMENT_METHODS = ["Cash", "Cheque", "E-Transfer", "Credit Card", "Debit", "Other"];
 
 const EMPTY_LINE = { description: "", qty: 1, unit_price: 0, amount: 0 };
@@ -683,7 +677,7 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
               <div>
                 <FieldLabel>Tax</FieldLabel>
                 <select style={inp} value={form.tax_rate} onChange={e => up("tax_rate", e.target.value)}>
-                  {TAX_PRESETS.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+                  {taxOptions(form.tax_rate).map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
                 </select>
               </div>
               <div>
@@ -1074,7 +1068,7 @@ function RecurringInvoicesTab({ showToast, clients = [] }) {
             <div>
               <FieldLabel>Tax Rate</FieldLabel>
               <select value={editing.tax_rate} onChange={e => up("tax_rate", parseFloat(e.target.value))} style={inp}>
-                {TAX_PRESETS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+                {taxOptions(editing.tax_rate).map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
               </select>
             </div>
             <div>

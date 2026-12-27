@@ -585,3 +585,33 @@ def test_technician_cannot_delete_payment(client, admin_headers, tech_headers, i
 def test_technician_cannot_mark_tickets_paid(client, tech_headers):
     r = client.post("/api/invoices/tickets/mark-paid", json={"ticket_ids": []}, headers=tech_headers)
     assert r.status_code == 403
+
+
+def test_quebec_tax_rate_is_stored_exactly(client, admin_headers):
+    """14.975% needs 5 decimals; it used to come back as 14.98%."""
+    line = {"description": "x", "qty": 1, "unit_price": 1000}
+    inv = client.post("/api/invoices", json={**INVOICE_BASE, "lines": [line]}, headers=admin_headers).json()
+    quote = client.post("/api/quotes", headers=admin_headers, json={
+        "client_name": "Q", "client_email": "q@example.com", "issue_date": "2026-06-01",
+        "tax_rate": 0.14975, "lines": [line]}).json()
+    rec = client.post("/api/recurring-invoices", headers=admin_headers, json={
+        "name": "R", "client_name": "R", "client_email": "r@example.com", "interval": "monthly",
+        "tax_rate": 0.14975, "lines": [line]}).json()
+    assert client.get(f"/api/invoices/{inv['id']}", headers=admin_headers).json()["tax_rate"] == 0.14975
+    assert client.get(f"/api/quotes/{quote['id']}", headers=admin_headers).json()["tax_rate"] == 0.14975
+    assert client.get(f"/api/recurring-invoices/{rec['id']}", headers=admin_headers).json()["tax_rate"] == 0.14975
+
+
+def test_recomputed_invoice_keeps_the_exact_quebec_tax(client, admin_headers):
+    """Totals computed again from the stored rate must match the ones computed on save."""
+    import app.database as database
+    from app.models.models import Invoice
+    from app.routers.invoices import _recompute_totals
+    inv = client.post("/api/invoices", headers=admin_headers, json={
+        **INVOICE_BASE, "lines": [{"description": "x", "qty": 1, "unit_price": 1000}]}).json()
+    assert float(inv["tax_amount"]) == 149.75
+    db = database.SessionLocal()
+    row = db.get(Invoice, inv["id"])
+    _recompute_totals(row, db)
+    assert float(row.tax_amount) == 149.75
+    db.close()

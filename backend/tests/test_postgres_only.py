@@ -88,6 +88,28 @@ def test_concurrent_migration_runs_do_not_collide(scratch_db):
     assert "(head)" in out.stdout + out.stderr
 
 
+def test_0056_repairs_the_rounded_quebec_rate_and_keeps_amounts(scratch_db):
+    assert _alembic(scratch_db, "upgrade", "0055").returncode == 0
+    engine = sa.create_engine(scratch_db)
+    with engine.begin() as c:
+        c.execute(sa.text("INSERT INTO users (id, email, name, password_hash, role, active, created_at)"
+                          " VALUES (1, 'a@test.com', 'A', 'x', 'admin', true, now())"))
+        for id_, rate in (("QC", "0.14975"), ("ON", "0.13")):
+            c.execute(sa.text(
+                "INSERT INTO invoices (id, client_name, client_email, client_address, status, issue_date, due_date, notes,"
+                " subtotal, tax_rate, tax_amount, total, created_at, updated_at, created_by)"
+                " VALUES (:i, 'c', 'c@c.com', '', 'Sent', '2026-01-01', '2026-01-31', '', 1000, :r, 149.75, 1149.75, now(), now(), 1)"),
+                {"i": id_, "r": rate})
+        assert str(c.scalar(sa.text("SELECT tax_rate FROM invoices WHERE id = 'QC'"))) == "0.1498"   # the bug
+    r = _alembic(scratch_db, "upgrade", "head")
+    assert r.returncode == 0, r.stderr[-1500:]
+    with engine.connect() as c:
+        rows = {i: (float(rate), float(tax)) for i, rate, tax in
+                c.execute(sa.text("SELECT id, tax_rate, tax_amount FROM invoices"))}
+    engine.dispose()
+    assert rows == {"QC": (0.14975, 149.75), "ON": (0.13, 149.75)}
+
+
 # ── locks and concurrency ─────────────────────────────────────────────────────
 
 def test_job_lock_excludes_a_second_holder_and_releases(monkeypatch):
@@ -190,3 +212,20 @@ def test_only_one_running_timer_per_ticket_is_enforced_by_the_database(scratch_d
         with pytest.raises(IntegrityError):
             db.commit()
     engine.dispose()
+
+
+def test_simultaneous_ticket_saves_let_exactly_one_through(client, admin_headers):
+    """The row lock makes the revision check and the save one step."""
+    base = {"title": "Race", "client_name": "c"}
+    t = client.post("/api/tickets", json=base, headers=admin_headers).json()
+    barrier, codes = threading.Barrier(6), []
+
+    def worker(i):
+        barrier.wait()
+        codes.append(client.put(f"/api/tickets/{t['id']}", headers=admin_headers, json={
+            **base, "title": f"Race {i}", "expected_revision": t["revision"]}).status_code)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+    [x.start() for x in threads]
+    [x.join() for x in threads]
+    assert sorted(codes) == [200] + [409] * 5

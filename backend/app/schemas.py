@@ -127,8 +127,15 @@ class TicketIn(BaseModel):
     materials_used: list[TicketMaterialIn] = Field(default=[], max_length=200)
 
 
+class TicketUpdate(TicketIn):
+    # The `revision` this edit started from. When it no longer matches, the update is refused with
+    # 409 instead of undoing someone else's change. Leave it out to overwrite without checking.
+    expected_revision: Optional[str] = Field(None, max_length=64)
+
+
 class TicketOut(BaseModel):
     id: str
+    revision: str
     client_id: Optional[int] = None
     assigned_to: Optional[int] = None
     ticket_type: TicketType
