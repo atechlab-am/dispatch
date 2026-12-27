@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from ..database import get_db
 from ..joblock import job_lock
 from ..models.models import BackupRun, User
@@ -29,8 +30,8 @@ def _require_enabled():
 
 class BackupRunOut(BaseModel):
     id: int
-    started_at: datetime
-    finished_at: Optional[datetime]
+    started_at: UtcDatetime
+    finished_at: Optional[UtcDatetime]
     status: str
     filename: Optional[str]
     size_bytes: Optional[int]
@@ -46,7 +47,7 @@ class BackupRunsPage(BaseModel):
 
 class AvailableBackupOut(BaseModel):
     filename: str
-    created_at: datetime
+    created_at: UtcDatetime
     size_bytes: int
 
 

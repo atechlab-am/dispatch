@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from ..database import get_db
 from ..models.models import FormInstance, FormTemplate, Ticket, User
 from ..security import get_current_user
@@ -56,8 +57,8 @@ class TemplateOut(BaseModel):
     ticket_types: list[str]
     fields: list[FieldDef]
     created_by: int
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
     model_config = {"from_attributes": True}
 
     @classmethod
@@ -87,8 +88,8 @@ class InstanceOut(BaseModel):
     fields: list[FieldDef]
     values: dict
     created_by: int
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
     model_config = {"from_attributes": True}
 
     @classmethod

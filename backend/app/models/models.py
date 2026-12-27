@@ -3,7 +3,7 @@ from sqlalchemy import (
     Column, String, Integer, BigInteger, Numeric, Boolean, Date,
     DateTime, ForeignKey, Text, Enum as SAEnum, Table, CheckConstraint
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, validates
 import enum
 
 from ..database import Base
@@ -164,6 +164,8 @@ class Ticket(Base):
     sla_response_due = Column(DateTime, nullable=True)
     sla_resolution_due = Column(DateTime, nullable=True)
     sla_paused_at = Column(DateTime, nullable=True)  # set when Awaiting Client, cleared on resume
+    # When the work was finished (Resolved or Closed); empty while the ticket is open. Kept by _track_resolved.
+    resolved_at = Column(DateTime, nullable=True, index=True)
     sla_breach_notified_at = Column(DateTime, nullable=True)  # guards against re-notifying every escalation cycle
     client_id = Column(Integer, ForeignKey("clients.id", ondelete="SET NULL"), nullable=True, index=True)
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)  # null = auto-created (e.g. inbound email)
@@ -180,6 +182,16 @@ class Ticket(Base):
     attachments = relationship("TicketAttachment", back_populates="ticket", cascade="all, delete-orphan", order_by="TicketAttachment.created_at")
     audit_logs = relationship("AuditLog", back_populates="ticket", cascade="all, delete-orphan", order_by="AuditLog.created_at")
     appointments = relationship("Appointment", back_populates="ticket", cascade="all, delete-orphan", order_by="Appointment.start_at")
+
+    @validates("status")
+    def _track_resolved(self, _key, value):
+        """Reports need the moment the work was done. `updated_at` also moves on invoicing and payment."""
+        if value in ("Resolved", "Closed"):
+            if self.resolved_at is None:
+                self.resolved_at = datetime.now(timezone.utc)
+        else:
+            self.resolved_at = None
+        return value
 
     @property
     def revision(self) -> str:

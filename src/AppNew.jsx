@@ -26,6 +26,7 @@ import NotificationBell from "./NotificationBell.jsx";
 import SuiteSwitcher from "./SuiteSwitcher.jsx";
 import GlobalSearch from "./GlobalSearch.jsx";
 import SectionTabs, { sectionFor, sectionForExact } from "./SectionTabs.jsx";
+import ErrorBoundary from "./ErrorBoundary.jsx";
 import AppFooter, { FOOTER_HEIGHT } from "./AppFooter.jsx";
 import useIsMobile from "./useIsMobile.js";
 
@@ -124,7 +125,7 @@ export default function AppNew({
   handleLogin, handleLogout,
   handleNew, handleCreate, handleSave, handleSelect, handleDelete,
   handleCreateInvoiceFromTicket, handleDashboardNav, handleBoardStatusChange,
-  loadList, loadClients, loadTemplates,
+  loadList, loadMore, loadClients, loadTemplates,
   user,
   features,
   navigate,
@@ -352,13 +353,14 @@ export default function AppNew({
         {/* Page content */}
         <div style={{ flex: 1, padding: isMobile ? 14 : 28, paddingBottom: (isMobile ? 14 : 28) + FOOTER_HEIGHT, overflowY: "auto", minWidth: 0 }}>
           <SectionTabs tabs={activeTabs} pathname={location.pathname} onNavigate={navigate} primary={primary} />
+          <ErrorBoundary page={location.pathname}>
           <Routes>
             <Route path="/" element={
               <DashboardPage user={user} showToast={showToast} onSelectTicket={handleSelect} onNavigate={handleDashboardNav} features={features} />
             } />
             <Route path="/tickets" element={
               <TicketList
-                tickets={tickets} total={total} loading={loadingList}
+                tickets={tickets} total={total} loading={loadingList} onLoadMore={loadMore}
                 onSelect={handleSelect} onNew={handleNew}
                 search={search} onSearch={setSearch}
                 statusFilter={statusFilter} onStatusFilter={(s) => { setStatus(s); setQuickFilter(null); }}
@@ -427,6 +429,7 @@ export default function AppNew({
             } />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </ErrorBoundary>
         </div>
 
         <AppFooter version={features?.version} offsetLeft={isMobile ? 0 : sidebarW} />

@@ -8,6 +8,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from ..database import get_db
 from ..ids import next_id
 from ..models.models import (
@@ -75,8 +76,8 @@ class QuoteOut(BaseModel):
     tax_rate: float
     tax_amount: float
     total: float
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
     created_by: int
     converted_invoice_id: Optional[str]
     lines: list[QuoteLineOut] = []
@@ -91,7 +92,7 @@ class QuoteListItem(BaseModel):
     issue_date: date
     expiry_date: Optional[date]
     total: float
-    created_at: datetime
+    created_at: UtcDatetime
     model_config = {"from_attributes": True}
 
 

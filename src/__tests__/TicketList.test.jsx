@@ -118,3 +118,14 @@ test("clicking a specific status calls onStatusFilter with that status", () => {
   fireEvent.click(screen.getByText("Resolved"));
   expect(onStatusFilter).toHaveBeenCalledWith("Resolved");
 });
+
+test("says so when not all tickets are shown, and loads more", () => {
+  const onLoadMore = vi.fn();
+  const ticket = { id: "TKT-2026-00001", status: "Open", priority: "Medium", client_type: "business", title: "One", created_at: "2026-07-13T12:00:00Z", grand_total: 0 };
+  const { rerender } = render(<TicketList {...defaultProps} statusFilter="All" tickets={[ticket]} total={3} onLoadMore={onLoadMore} />);
+  expect(screen.getByText(/Showing the newest 1 of 3/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Load more"));
+  expect(onLoadMore).toHaveBeenCalled();
+  rerender(<TicketList {...defaultProps} statusFilter="All" tickets={[ticket]} total={1} onLoadMore={onLoadMore} />);
+  expect(screen.queryByText("Load more")).not.toBeInTheDocument();
+});

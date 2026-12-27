@@ -1,6 +1,7 @@
 from datetime import datetime, date
 from typing import Optional
 from pydantic import BaseModel, EmailStr, Field
+from .timeutil import UtcDatetime
 from .models.models import TicketType, TicketStatus, TicketPriority, ClientType, TravelFee, WorkLocation, ServiceLineType, UserRole, RecurringInterval
 
 
@@ -81,8 +82,8 @@ class HourLogIn(BaseModel):
 
 class HourLogOut(HourLogIn):
     id: int
-    started_at: Optional[datetime] = None
-    ended_at: Optional[datetime] = None
+    started_at: Optional[UtcDatetime] = None
+    ended_at: Optional[UtcDatetime] = None
     is_running: bool = False
 
     model_config = {"from_attributes": True}
@@ -153,12 +154,12 @@ class TicketOut(BaseModel):
     work_location: WorkLocation
     needs_scheduling: bool
     billing_status: Optional[str] = "unbilled"
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
     created_by: Optional[int] = None
-    sla_response_due: Optional[datetime] = None
-    sla_resolution_due: Optional[datetime] = None
-    sla_paused_at: Optional[datetime] = None
+    sla_response_due: Optional[UtcDatetime] = None
+    sla_resolution_due: Optional[UtcDatetime] = None
+    sla_paused_at: Optional[UtcDatetime] = None
     service_lines: list[ServiceLineOut] = []
     hour_logs: list[HourLogOut] = []
     materials_used: list[TicketMaterialOut] = []
@@ -175,12 +176,12 @@ class TicketListItem(BaseModel):
     client_name: str
     title: str
     billing_status: Optional[str] = "unbilled"
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
     created_by: Optional[int] = None
     assigned_to: Optional[int] = None
-    sla_response_due: Optional[datetime] = None
-    sla_resolution_due: Optional[datetime] = None
+    sla_response_due: Optional[UtcDatetime] = None
+    sla_resolution_due: Optional[UtcDatetime] = None
     grand_total: float = 0
     work_location: WorkLocation
     needs_scheduling: bool
@@ -210,7 +211,7 @@ class CommentOut(BaseModel):
     author_label: Optional[str] = None
     body: str
     is_internal: bool
-    created_at: datetime
+    created_at: UtcDatetime
 
     model_config = {"from_attributes": True}
 
@@ -225,7 +226,7 @@ class AuditLogOut(BaseModel):
     field: Optional[str] = None
     old_value: Optional[str] = None
     new_value: Optional[str] = None
-    created_at: datetime
+    created_at: UtcDatetime
 
     model_config = {"from_attributes": True}
 
@@ -238,7 +239,7 @@ class NotificationOut(BaseModel):
     kind: str
     message: str
     read: bool
-    created_at: datetime
+    created_at: UtcDatetime
 
     model_config = {"from_attributes": True}
 
@@ -259,7 +260,7 @@ class TemplateIn(BaseModel):
 class TemplateOut(TemplateIn):
     id: int
     created_by: int
-    created_at: datetime
+    created_at: UtcDatetime
 
     model_config = {"from_attributes": True}
 
@@ -274,7 +275,7 @@ class AttachmentOut(BaseModel):
     mime_type: str
     size: int
     uploaded_by: int
-    created_at: datetime
+    created_at: UtcDatetime
 
     model_config = {"from_attributes": True}
 
@@ -302,12 +303,12 @@ class RecurringIn(BaseModel):
 
 class RecurringOut(RecurringIn):
     id: int
-    next_run: datetime
+    next_run: UtcDatetime
     last_ticket_id: Optional[str] = None
     consecutive_failures: int = 0
     last_error: Optional[str] = None
     created_by: int
-    created_at: datetime
+    created_at: UtcDatetime
 
     model_config = {"from_attributes": True}
 
@@ -352,12 +353,12 @@ class RecurringInvoiceOut(BaseModel):
     tax_rate: float
     notes: str
     auto_send: bool
-    next_run: datetime
+    next_run: UtcDatetime
     last_invoice_id: Optional[str] = None
     consecutive_failures: int = 0
     last_error: Optional[str] = None
     created_by: int
-    created_at: datetime
+    created_at: UtcDatetime
     lines: list[RecurringInvoiceLineOut] = []
 
     model_config = {"from_attributes": True}
@@ -381,11 +382,11 @@ class AppointmentOut(BaseModel):
     ticket_id: Optional[str] = None
     lead_id: Optional[int] = None
     technician_id: int
-    start_at: datetime
-    end_at: datetime
+    start_at: UtcDatetime
+    end_at: UtcDatetime
     notes: str
     created_by: int
-    created_at: datetime
+    created_at: UtcDatetime
     ticket_title: str = ""
     lead_business_name: str = ""
     technician_name: str = ""

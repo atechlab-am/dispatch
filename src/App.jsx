@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Routes, Route, useNavigate, useParams, Navigate } from "react-router-dom";
-import { fmt, esc, calcServiceTotal, calcHourTotal, calcMaterialsTotal, invoiceLinesFromTicket } from "./helpers.js";
+import { fmt, esc, calcServiceTotal, calcHourTotal, calcMaterialsTotal, invoiceLinesFromTicket, localDay } from "./helpers.js";
 import { setTokens, clearTokens, registerLogoutHandler, hasStoredSession, refreshAccessToken, downloadWithAuth } from "./api/client.js";
 import { me, logout as apiLogout } from "./api/auth.js";
 import { listTickets, getTicket, createTicket, updateTicket, deleteTicket } from "./api/tickets.js";
@@ -82,7 +82,7 @@ function slaStatus(dueIso, createdIso, priority) {
 const apiToEditor = (t) => ({
   id:                t.id,
   revision:          t.revision,
-  createdAt:         t.created_at?.split("T")[0] ?? "",
+  createdAt:         localDay(t.created_at),
   createdAtIso:      t.created_at ?? null,
   slaResponseDue:    t.sla_response_due ?? null,
   slaResolutionDue:  t.sla_resolution_due ?? null,
@@ -231,8 +231,6 @@ tr:nth-child(even) td{background:#F4F7FC}
 .totals td{padding:6px 10px;font-size:12px;border-bottom:1px solid #D8E2F0}
 .totals .lbl{color:#5B6D82}.totals .val{text-align:right;font-weight:600}
 .grand td{font-size:15px;font-weight:800;color:${primaryColor};border-top:2px solid ${primaryColor}!important}
-.notes-box{background:#fffbf0;border:1px solid ${accentColor};border-radius:6px;padding:14px;margin-bottom:20px}
-.notes-box h3{font-size:10px;font-weight:700;text-transform:uppercase;color:${accentColor};letter-spacing:0.5px;margin-bottom:8px}
 .footer{text-align:center;color:#5B6D82;font-size:10px;border-top:1px solid #D8E2F0;padding-top:14px;margin-top:20px}
 @media print{body{padding:16px}}
 </style></head><body>
@@ -311,7 +309,6 @@ ${ticket.materialsUsed.length > 0 ? `
     <tr class="grand"><td><strong>Total</strong></td><td class="val"><strong>${fmt(grand)}</strong></td></tr>
   </tbody></table>
 </div>
-${ticket.internalNotes ? `<div class="notes-box"><h3>Notes</h3><p>${esc(ticket.internalNotes).replace(/\n/g, "<br/>")}</p></div>` : ""}
 <div class="footer">
   ${esc(companyName)}
 </div>
@@ -650,19 +647,6 @@ const TimerHourRow = ({ log }) => {
 };
 
 // ─── Start/stop timer control ──────────────────────────────────────────────────
-// The backend stores/serializes started_at as a naive datetime (no timezone
-// suffix in the JSON, e.g. "2026-07-12T23:48:07" rather than "...07Z") even
-// though it's always UTC internally — `new Date(...)` on a suffix-less ISO
-// string is parsed as LOCAL time by the browser, not UTC, which made the
-// elapsed-time math go negative (and render as a garbled "-4:-60:-58") for
-// anyone not in UTC. Appending "Z" (when no timezone info is already present)
-// tells the browser to parse it as UTC, matching what the value actually is.
-function parseUtcDatetime(iso) {
-  if (!iso) return null;
-  const hasTz = /Z$|[+-]\d{2}:?\d{2}$/.test(iso);
-  return new Date(hasTz ? iso : `${iso}Z`);
-}
-
 const TimerControl = ({ ticketId, onStopped }) => {
   const [active, setActive]   = useState(null);
   const [loading, setLoading] = useState(false);
@@ -674,7 +658,7 @@ const TimerControl = ({ ticketId, onStopped }) => {
 
   useEffect(() => {
     if (!active) return;
-    const tick = () => setElapsed((Date.now() - parseUtcDatetime(active.started_at).getTime()) / 1000);
+    const tick = () => setElapsed((Date.now() - new Date(active.started_at).getTime()) / 1000);
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
@@ -1156,8 +1140,10 @@ const BoardView = ({ tickets, onSelect, onStatusChange, users }) => {
   );
 };
 
+const TICKET_PAGE_SIZE = 100; // the most the API allows
+
 // ─── Ticket list ──────────────────────────────────────────────────────────────
-export const TicketList = ({ tickets, total, loading, onSelect, onNew, search, onSearch, statusFilter, onStatusFilter, quickFilter, onClearQuickFilter, onExport, users, assigneeFilter, onAssigneeFilter, onStatusChange }) => {
+export const TicketList = ({ tickets, total, loading, onSelect, onNew, search, onSearch, statusFilter, onStatusFilter, quickFilter, onClearQuickFilter, onExport, users, assigneeFilter, onAssigneeFilter, onStatusChange, onLoadMore }) => {
   const [showExport, setShowExport] = useState(false);
   const [viewMode, setViewMode]     = useState("list"); // "list" | "board"
   const statusColor = { Open:"blue", "In Progress":"amber", "Awaiting Client":"gray", Resolved:"green", Closed:"gray" };
@@ -1295,7 +1281,7 @@ export const TicketList = ({ tickets, total, loading, onSelect, onNew, search, o
               </div>
               <div style={{ fontWeight:700, fontSize:15, color:brand.text }}>{t.title||"(No title)"}</div>
               <div style={{ fontSize:12, color:brand.muted, marginTop:3 }}>
-                {t.client_name||"No client name"} &nbsp;·&nbsp; Created {t.created_at?.split("T")[0]}
+                {t.client_name||"No client name"} &nbsp;·&nbsp; Created {localDay(t.created_at)}
                 {t.assigned_to && users && (() => { const u = users.find(u => u.id === t.assigned_to); return u ? <> &nbsp;·&nbsp; <span style={{ color:brand.blue, fontWeight:600 }}>Assigned: {u.name}</span></> : null; })()}
               </div>
             </div>
@@ -1320,6 +1306,13 @@ export const TicketList = ({ tickets, total, loading, onSelect, onNew, search, o
         </div>
       ));
       })()} {/* end list viewMode */}
+
+      {tickets.length > 0 && tickets.length < total && (
+        <div style={{ textAlign:"center", padding:"14px 0", fontSize:13, color:brand.muted }}>
+          <div style={{ marginBottom:8 }}>Showing the newest {tickets.length} of {total} tickets. The counts above cover these {tickets.length} only.</div>
+          <Btn onClick={onLoadMore} variant="secondary" disabled={loading}>{loading ? "Loading…" : "Load more"}</Btn>
+        </div>
+      )}
     </div>
   );
 };
@@ -1761,9 +1754,12 @@ export const TicketEditor = ({ ticket, onSave, onBack, onDelete, onReload, savin
       clientId:      effectiveId,
       clientType:    company ? (company.client_type || "business") : prev.clientType,
       clientName:    displayName || prev.clientName,
-      clientEmail:   contact?.email || company?.email || prev.clientEmail,
-      clientPhone:   contact?.phone || company?.phone || prev.clientPhone,
-      clientAddress: company?.address || prev.clientAddress,
+      // Empty when the chosen client has none: keeping the previous client's would mail the wrong customer.
+      ...(company && {
+        clientEmail:   contact?.email || company.email || "",
+        clientPhone:   contact?.phone || company.phone || "",
+        clientAddress: company.address || "",
+      }),
     }));
   };
 
@@ -1887,7 +1883,13 @@ export const TicketEditor = ({ ticket, onSave, onBack, onDelete, onReload, savin
   const updMaterial = (i,v) => setT(p => { const m=[...p.materialsUsed]; m[i]=v; return {...p,materialsUsed:m}; });
   const remMaterial = (i)   => setT(p => ({ ...p, materialsUsed: p.materialsUsed.filter((_,idx)=>idx!==i) }));
 
-  const changeType = (val) => setT(p => ({ ...p, clientType:val, services:[], hourLogs:[] }));
+  // Business and residential have different price lists, so the services can't come along. Labour hours can.
+  const changeType = (val) => {
+    if (val === t.clientType) return;
+    const n = t.services.length;
+    if (n > 0 && !window.confirm(`Change to ${val}? ${n === 1 ? "The service" : `All ${n} services`} on this ticket will be removed, because the price list is different. Labour hours are kept.`)) return;
+    setT(p => ({ ...p, clientType:val, services:[] }));
+  };
 
   const handleHoldConfirm = async () => {
     if (!holdJustification.trim()) return;
@@ -2686,22 +2688,40 @@ export default function App() {
     }
   };
 
+  // "Active" is loaded completely, so no open ticket stays out of sight. Other filters start with one
+  // page and have a "Load more" button; the pages already opened are kept when the list refreshes.
+  const pagesShown = useRef(1);
+  const listRequest = useRef(0);
+
   const loadList = useCallback(async () => {
+    const request = ++listRequest.current;
     setLoadingList(true);
     try {
-      const params = {};
+      const params = { page_size: TICKET_PAGE_SIZE };
       if (search) params.search = search;
       if (statusFilter !== "All") params.status = statusFilter;
       if (assigneeFilter) params.assigned_to = assigneeFilter;
-      const data = await listTickets(params);
-      setTickets(data.items);
+      const found = new Map(); // by id: a ticket created meanwhile shifts the pages, which repeats one
+      let page = 1, data;
+      do {
+        data = await listTickets({ ...params, page });
+        if (request !== listRequest.current) return; // a newer search or filter took over
+        data.items.forEach(t => found.set(t.id, t));
+        page += 1;
+      } while (data.items.length === TICKET_PAGE_SIZE && (page - 1) * TICKET_PAGE_SIZE < data.total
+        && (statusFilter === "Active" || page <= pagesShown.current));
+      setTickets([...found.values()]);
       setTotal(data.total);
     } catch {
-      showToast("Failed to load tickets.", "err");
+      if (request === listRequest.current) showToast("Failed to load tickets.", "err");
     } finally {
-      setLoadingList(false);
+      if (request === listRequest.current) setLoadingList(false);
     }
   }, [search, statusFilter, assigneeFilter]);
+
+  const loadMore = () => { pagesShown.current += 1; return loadList(); };
+
+  useEffect(() => { pagesShown.current = 1; }, [search, statusFilter, assigneeFilter]);
 
   useEffect(() => {
     if (authed) loadList();
@@ -2841,7 +2861,7 @@ export default function App() {
         handleCreateInvoiceFromTicket={handleCreateInvoiceFromTicket}
         handleDashboardNav={handleDashboardNav}
         handleBoardStatusChange={handleBoardStatusChange}
-        loadList={loadList} loadClients={loadClients} loadTemplates={loadTemplates}
+        loadList={loadList} loadMore={loadMore} loadClients={loadClients} loadTemplates={loadTemplates}
         user={user}
         features={features}
         navigate={navigate}

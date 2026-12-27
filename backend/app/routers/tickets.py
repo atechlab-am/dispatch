@@ -271,7 +271,7 @@ def list_tickets(
             selectinload(Ticket.hour_logs),
             selectinload(Ticket.materials_used),
         )
-        .order_by(Ticket.created_at.desc())
+        .order_by(Ticket.created_at.desc(), Ticket.id.desc())  # id: stable pages for equal times
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()

@@ -5,6 +5,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from ..branding_validation import HexColor, ImageUrl, check_template_html
 from ..database import get_db
 from ..models.models import DocumentBranding, User
@@ -44,7 +45,7 @@ class DocumentBrandingOut(DocumentBrandingIn):
     muted_color: str = ""
     on_color_text: str = ""
     logo_url: str = ""
-    updated_at: datetime
+    updated_at: UtcDatetime
     model_config = {"from_attributes": True}
 
 

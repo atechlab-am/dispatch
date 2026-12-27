@@ -6,6 +6,7 @@ import {
   listPayments, recordPayment, deletePayment, sendInvoiceEmail, invoicePdfUrl,
   listUnbilledTickets, listUnbilledTicketsForClient, attachTickets, detachTicket, markTicketsPaid,
 } from "./api/invoices.js";
+import { localDay } from "./helpers.js";
 import { listClients } from "./api/clients.js";
 import { openPdfWithAuth } from "./api/client.js";
 import {
@@ -384,7 +385,7 @@ function TicketPickerPanel({ invoice, showToast, onInvoiceUpdated, isAdmin = fal
                   </td>
                   <td style={{ ...rowStyle, fontWeight: 700, color: brand.blue }}>{t.id}</td>
                   <td style={rowStyle}>{t.title}</td>
-                  <td style={{ ...rowStyle, color: brand.muted }}>{fmtDate(t.created_at?.slice(0, 10))}</td>
+                  <td style={{ ...rowStyle, color: brand.muted }}>{fmtDate(localDay(t.created_at))}</td>
                 </tr>
               ))}
             </tbody>
@@ -446,7 +447,7 @@ function NewInvoiceTicketPicker({ clientId, clientName, selected, onToggle }) {
                 </td>
                 <td style={{ ...rowStyle, fontWeight: 700, color: brand.blue }}>{t.id}</td>
                 <td style={rowStyle}>{t.title}</td>
-                <td style={{ ...rowStyle, color: brand.muted }}>{fmtDate(t.created_at?.slice(0, 10))}</td>
+                <td style={{ ...rowStyle, color: brand.muted }}>{fmtDate(localDay(t.created_at))}</td>
               </tr>
             ))}
           </tbody>

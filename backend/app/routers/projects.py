@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from ..database import get_db
 from ..ids import next_id
 from ..models.models import Project, Quote, QuoteStatus, Ticket, Invoice, User
@@ -40,7 +41,7 @@ class ProjectCreateOut(BaseModel):
 class ProjectListItem(BaseModel):
     id: str
     name: str
-    created_at: datetime
+    created_at: UtcDatetime
     quote_id: Optional[str] = None
     quote_status: Optional[str] = None
     ticket_id: Optional[str] = None

@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from .. import config
 from ..database import get_db
 from ..models.models import Ticket, HourLog, User, ClientType
@@ -24,8 +25,8 @@ class TimerStartIn(BaseModel):
 class TimerOut(BaseModel):
     id: int
     ticket_id: str
-    started_at: datetime
-    ended_at: Optional[datetime] = None
+    started_at: UtcDatetime
+    ended_at: Optional[UtcDatetime] = None
     is_running: bool
     hours: float
     rate: float

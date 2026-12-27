@@ -52,15 +52,20 @@ async def stripe_webhook(request: Request):
     except (ValueError, stripe.SignatureVerificationError):
         raise HTTPException(status_code=400, detail="Invalid signature")
 
+    # The handlers use dict methods, which the library's own objects don't have (AttributeError on .get).
+    obj = event["data"]["object"]
+    if isinstance(obj, stripe.StripeObject):
+        obj = obj.to_dict()
+
     if event["type"] in _PAYMENT_EVENTS:
         # Database work is blocking — keep it off the event loop.
-        await run_in_threadpool(_handle_checkout_paid, event["data"]["object"])
+        await run_in_threadpool(_handle_checkout_paid, obj)
     elif event["type"] == "checkout.session.expired":
-        await run_in_threadpool(_handle_checkout_expired, event["data"]["object"])
+        await run_in_threadpool(_handle_checkout_expired, obj)
     elif event["type"] == "charge.refunded":
-        await run_in_threadpool(_handle_charge_refunded, event["data"]["object"])
+        await run_in_threadpool(_handle_charge_refunded, obj)
     elif event["type"] == "charge.dispute.created":
-        await run_in_threadpool(_handle_dispute_created, event["data"]["object"])
+        await run_in_threadpool(_handle_dispute_created, obj)
 
     return {"received": True}
 

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from ..branding_validation import HexColor, ImageUrl
 from ..database import get_db
 from ..models.models import LoginPageBranding, User
@@ -31,7 +32,7 @@ class LoginBrandingOut(LoginBrandingIn):
     muted_color: str = ""
     on_color_text: str = ""
     logo_url: str = ""
-    updated_at: datetime
+    updated_at: UtcDatetime
     model_config = {"from_attributes": True}
 
 

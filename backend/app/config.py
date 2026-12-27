@@ -122,3 +122,5 @@ for _name, _vals in (("TOTP_ENCRYPTION_KEY", [TOTP_ENCRYPTION_KEY] if TOTP_ENCRY
     if any(len(v) < 32 for v in _vals):
         raise RuntimeError(f"{_name} must be at least 32 characters (try: openssl rand -hex 32)")
 
+# Office time zone, for times the server writes into text (appointment notifications).
+APP_TIMEZONE = os.environ.get("APP_TIMEZONE") or "America/Toronto"

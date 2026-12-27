@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from ..database import get_db
 from ..models.models import Document, User
 from ..security import get_current_user
@@ -60,8 +61,8 @@ class DocumentOut(BaseModel):
     mime_type: str
     size: int
     uploaded_by: int
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
     model_config = {"from_attributes": True}
 
     @classmethod

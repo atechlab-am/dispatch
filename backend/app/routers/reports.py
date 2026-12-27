@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from ..timeutil import as_utc
 from .. import config
 from ..database import get_db
 from .. import csvutil
@@ -51,6 +52,11 @@ def _parse_date(s: Optional[str]) -> Optional[date]:
         return date.fromisoformat(s)
     except ValueError:
         return None
+
+
+def _resolved_at(t: Ticket) -> datetime:
+    """When the work was finished; not updated_at, which also moves on invoicing and payment."""
+    return t.resolved_at or t.updated_at
 
 
 # ─── Revenue report ───────────────────────────────────────────────────────────
@@ -182,9 +188,9 @@ def technician_report(
 
     tickets = db.query(Ticket).filter(Ticket.status.in_(list(CLOSED_STATUSES))).all()
     if df:
-        tickets = [t for t in tickets if t.updated_at.date() >= df]
+        tickets = [t for t in tickets if _resolved_at(t).date() >= df]
     if dt:
-        tickets = [t for t in tickets if t.updated_at.date() <= dt]
+        tickets = [t for t in tickets if _resolved_at(t).date() <= dt]
 
     hour_logs = db.query(HourLog).all()
     if df:
@@ -266,9 +272,9 @@ def sla_report(
 
     tickets = db.query(Ticket).filter(Ticket.status.in_(list(CLOSED_STATUSES))).all()
     if df:
-        tickets = [t for t in tickets if t.updated_at.date() >= df]
+        tickets = [t for t in tickets if _resolved_at(t).date() >= df]
     if dt:
-        tickets = [t for t in tickets if t.updated_at.date() <= dt]
+        tickets = [t for t in tickets if _resolved_at(t).date() <= dt]
 
     priority_order = ["Urgent", "High", "Medium", "Low"]
     rows_map: dict[str, dict] = {p: {"priority": p, "total": 0, "within_sla": 0, "breached": 0, "no_sla_set": 0} for p in priority_order}
@@ -283,7 +289,7 @@ def sla_report(
             rows_map[p]["no_sla_set"] += 1
         else:
             due = t.sla_resolution_due.replace(tzinfo=timezone.utc) if t.sla_resolution_due.tzinfo is None else t.sla_resolution_due
-            resolved_at = t.updated_at.replace(tzinfo=timezone.utc) if t.updated_at.tzinfo is None else t.updated_at
+            resolved_at = as_utc(_resolved_at(t))
             if resolved_at <= due:
                 rows_map[p]["within_sla"] += 1
             else:

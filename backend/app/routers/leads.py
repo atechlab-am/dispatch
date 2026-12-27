@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from ..database import get_db
 from .. import csvutil
 from ..uploads import read_limited
@@ -85,8 +86,8 @@ class LeadOut(LeadBase):
     lost_reason: str
     owner_id: Optional[int] = None
     converted_client_id: Optional[int] = None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
     model_config = {"from_attributes": True}
 
 
@@ -134,7 +135,7 @@ class LeadActivityOut(BaseModel):
     user_id: Optional[int] = None
     type: LeadActivityType
     body: str
-    occurred_at: datetime
+    occurred_at: UtcDatetime
     model_config = {"from_attributes": True}
 
 
@@ -494,7 +495,8 @@ async def import_leads_csv(
     to_update: list[tuple[Lead, dict]] = []
     errors: list[dict] = []
     now = datetime.now(timezone.utc)
-    has_id_column = "id" in header_map.values()
+    columns = set(header_map.values())
+    has_id_column = "id" in columns
 
     for i, raw_row in enumerate(rows):
         row_num = i + 2
@@ -592,7 +594,13 @@ async def import_leads_csv(
         )
 
         if existing_lead is not None:
-            to_update.append((existing_lead, lead_fields))
+            # A column that is not in the file says nothing about the lead: leave that field alone.
+            changes = {k: v for k, v in lead_fields.items() if k in columns}
+            if "stage" in columns and stage != LeadStage.lost:
+                changes["lost_reason"] = ""
+            elif "lost_reason" in columns and (stage if "stage" in columns else existing_lead.stage) == LeadStage.lost:
+                changes["lost_reason"] = row.get("lost_reason", "")
+            to_update.append((existing_lead, changes))
         else:
             to_create.append(Lead(**lead_fields, owner_id=current_user.id, created_at=now, updated_at=now))
 

@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Fixed — tickets
+- Internal notes were printed on the client PDF. They no longer are.
+- The business/residential button removed all services and labour hours, even when the type didn't change. It now
+  asks before removing services (the price lists differ) and keeps the labour hours.
+- Choosing another client kept the previous client's email, phone and address when the new one had none, so mail
+  could go to the wrong customer.
+- The ticket list stopped at the newest 25 without saying so. Active tickets are now all loaded; other filters
+  show 100 at a time with "Load more".
+
+### Fixed — times
+- Times were 4-5 hours off in Quebec: appointments, SLA countdowns, comments, history and notifications. The API now
+  marks every timestamp as UTC (ends in `Z`). Scripts that read times from the API should check that they handle it.
+- Appointment notifications give the office time. New setting `APP_TIMEZONE` (default `America/Toronto`).
+- The SLA and technician reports took the last change as the moment a ticket was resolved, so invoicing or payment
+  made work late and moved it to another month. Tickets now keep `resolved_at`; migration `0057` fills it for existing
+  tickets from their history.
+
+### Fixed — other
+- Importing leads with an `id` column emptied every field whose column was not in the file. Those are now left alone.
+- Stripe webhooks failed on every real event, so a card payment would not have been recorded.
+- A rejected form (for example a password that is too short) could turn the whole app white. The reason is now shown,
+  and an error on one page no longer takes down the others.
+
 ### Security
 - Inbound-email replies from an address other than the ticket's client email are now stored as internal (staff-only) comments instead of client-visible ones, and replies per ticket are capped at 20 per hour regardless of sender. The URL-path secret is unchanged.
 - Portal login now runs a dummy bcrypt check for unknown emails (no timing-based account enumeration) and matches the email case-insensitively. Per-account lockout is still open.

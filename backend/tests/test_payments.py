@@ -459,3 +459,16 @@ def test_an_expired_session_without_an_invoice_is_ignored(client, monkeypatch):
     monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
     assert _post_event(client, _expired(None, "cs_x")).status_code == 200
     assert _post_event(client, _expired("NOPE-1", "cs_x")).status_code == 200
+
+
+def test_a_really_signed_webhook_records_the_payment(client, admin_headers, paid_client_setup, monkeypatch):
+    """No mock: the library returns its own object type here, which is not a dict."""
+    import hashlib, hmac, json, time
+    monkeypatch.setattr(config, "STRIPE_WEBHOOK_SECRET", "whsec_test")
+    iid = paid_client_setup["invoice_id"]
+    body = json.dumps({"id": "evt_1", "object": "event", **_event(iid, "pi_signed")})
+    stamp = int(time.time())
+    sig = hmac.new(b"whsec_test", f"{stamp}.{body}".encode(), hashlib.sha256).hexdigest()
+    r = client.post("/api/payments/webhook", content=body, headers={"stripe-signature": f"t={stamp},v1={sig}"})
+    assert r.status_code == 200
+    assert [p["method"] for p in _payments(client, admin_headers, iid)] == ["stripe"]

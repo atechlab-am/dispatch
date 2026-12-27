@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from ..billing import money as _money, ticket_lines
 from ..database import get_db
 from ..ids import next_id
@@ -77,8 +78,8 @@ class InvoiceOut(BaseModel):
     tax_rate: float
     tax_amount: float
     total: float
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
     created_by: int
     lines: list[InvoiceLineOut] = []
     amount_paid: float = 0
@@ -102,7 +103,7 @@ class PaymentOut(BaseModel):
     note: str
     payment_date: date
     recorded_by: Optional[int] = None
-    created_at: datetime
+    created_at: UtcDatetime
     model_config = {"from_attributes": True}
 
 
@@ -113,7 +114,7 @@ class InvoiceListItem(BaseModel):
     issue_date: date
     due_date: Optional[date]
     total: float
-    created_at: datetime
+    created_at: UtcDatetime
     model_config = {"from_attributes": True}
 
 
@@ -377,7 +378,7 @@ class UnbilledTicketOut(BaseModel):
     id: str
     title: str
     status: str
-    created_at: datetime
+    created_at: UtcDatetime
     model_config = {"from_attributes": True}
 
 

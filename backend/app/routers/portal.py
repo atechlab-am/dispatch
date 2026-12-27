@@ -8,6 +8,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from ..database import get_db
 from ..ratelimit import limiter
 from ..models.models import (
@@ -75,8 +76,8 @@ class PortalTicketListItem(BaseModel):
     status: str
     priority: str
     title: str
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
     model_config = {"from_attributes": True}
 
 
@@ -87,10 +88,10 @@ class PortalTicketOut(BaseModel):
     priority: str
     title: str
     description: str
-    created_at: datetime
-    updated_at: datetime
-    sla_response_due: Optional[datetime] = None
-    sla_resolution_due: Optional[datetime] = None
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+    sla_response_due: Optional[UtcDatetime] = None
+    sla_resolution_due: Optional[UtcDatetime] = None
     model_config = {"from_attributes": True}
 
 
@@ -109,7 +110,7 @@ class PortalInvoiceListItem(BaseModel):
     total: float
     amount_paid: float
     balance: float
-    created_at: datetime
+    created_at: UtcDatetime
     model_config = {"from_attributes": True}
 
 
@@ -125,7 +126,7 @@ class PortalInvoiceOut(BaseModel):
     total: float
     amount_paid: float
     balance: float
-    created_at: datetime
+    created_at: UtcDatetime
     lines: list[dict] = []
     model_config = {"from_attributes": True}
 

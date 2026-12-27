@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from .. import config
 from ..apikeys import as_utc, generate_key, key_status, normalize_allowed_ips
 from ..database import get_db
@@ -44,11 +45,11 @@ class ApiKeyOut(BaseModel):
     scope: str
     allowed_ips: list[str]
     status: str
-    expires_at: datetime
-    created_at: datetime
-    last_used_at: Optional[datetime]
+    expires_at: UtcDatetime
+    created_at: UtcDatetime
+    last_used_at: Optional[UtcDatetime]
     last_used_ip: Optional[str]
-    revoked_at: Optional[datetime]
+    revoked_at: Optional[UtcDatetime]
     user_id: int
     user_name: str
 

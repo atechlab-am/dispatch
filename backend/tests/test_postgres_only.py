@@ -48,6 +48,38 @@ def test_migrations_upgrade_downgrade_upgrade(scratch_db):
         assert r.returncode == 0, f"alembic {' '.join(args)} failed:\n{r.stderr[-1500:]}"
 
 
+def test_resolved_at_is_filled_from_the_ticket_history(scratch_db):
+    """0057: first Resolved/Closed after the last reopening; later invoicing or payment doesn't count."""
+    assert _alembic(scratch_db, "upgrade", "0056").returncode == 0
+    engine = sa.create_engine(scratch_db)
+    history = {
+        "TKT-1": ("Closed", [("Resolved", "2026-03-02"), ("Closed", "2026-04-01")]),
+        "TKT-2": ("Closed", [("Resolved", "2026-03-02"), ("Open", "2026-03-05"), ("Closed", "2026-03-09")]),
+        "TKT-3": ("Resolved", []),                       # no history: updated_at
+        "TKT-4": ("Open", [("Resolved", "2026-03-02"), ("Open", "2026-03-05")]),
+    }
+    with engine.begin() as c:
+        c.execute(sa.text("SET session_replication_role = replica"))
+        meta = sa.MetaData()
+        meta.reflect(c, only=["tickets", "audit_logs"])
+        fill = {"ticket_type": "Incident", "priority": "High", "client_type": "business",
+                "travel_fee": "travel_none", "work_location": "on_site"}
+        for tid, (status, events) in history.items():
+            row = {"id": tid, "status": status, "created_at": "2026-03-01", "updated_at": "2026-06-01", **fill}
+            for col in meta.tables["tickets"].columns:
+                if col.name not in row and not col.nullable and col.server_default is None:
+                    row[col.name] = True if isinstance(col.type, sa.Boolean) else ""
+            c.execute(meta.tables["tickets"].insert().values(**row))
+            for new, day in events:
+                c.execute(meta.tables["audit_logs"].insert().values(
+                    ticket_id=tid, action="status_changed", field="status", new_value=new, actor_label="x", created_at=day))
+    assert _alembic(scratch_db, "upgrade", "0057").returncode == 0
+    with engine.connect() as c:
+        got = {i: str(r)[:10] for i, r in c.execute(sa.text("SELECT id, resolved_at FROM tickets"))}
+    engine.dispose()
+    assert got == {"TKT-1": "2026-03-02", "TKT-2": "2026-03-09", "TKT-3": "2026-06-01", "TKT-4": "None"}
+
+
 def test_each_migration_downgrades_one_step(scratch_db):
     """Walk down from head one revision at a time, so a broken downgrade names its revision."""
     from alembic.config import Config

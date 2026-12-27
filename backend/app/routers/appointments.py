@@ -11,6 +11,7 @@ from ..schemas import AppointmentIn, AppointmentOut
 from ..security import get_current_user
 from ..audit import write_audit
 from ..notifications import create_notification
+from ..timeutil import office_time
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
 
@@ -94,7 +95,7 @@ def create_appointment(
     subject = ticket.title if ticket else lead.business_name
     create_notification(
         db, user_id=body.technician_id, ticket_id=ticket.id if ticket else None, kind="appointment_scheduled",
-        message=f"You've been scheduled for {subject} on {body.start_at:%b %d, %H:%M}",
+        message=f"You've been scheduled for {subject} on {office_time(body.start_at)}",
     )
     if ticket:
         write_audit(
@@ -145,7 +146,7 @@ def update_appointment(
     if body.technician_id != old_technician_id:
         create_notification(
             db, user_id=body.technician_id, ticket_id=appt.ticket_id, kind="appointment_scheduled",
-            message=f"You've been scheduled for a rescheduled appointment on {body.start_at:%b %d, %H:%M}",
+            message=f"You've been scheduled for a rescheduled appointment on {office_time(body.start_at)}",
         )
     db.commit()
     db.refresh(appt)

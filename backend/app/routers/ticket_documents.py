@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from ..database import get_db
 from ..models.models import TicketDocument, Document, Ticket, User
 from ..security import get_current_user
@@ -22,7 +23,7 @@ class TicketDocOut(BaseModel):
     acknowledged: bool
     signature_obtained: bool
     noted_by: Optional[int]
-    noted_at: Optional[datetime]
+    noted_at: Optional[UtcDatetime]
     model_config = {"from_attributes": True}
 
     @classmethod

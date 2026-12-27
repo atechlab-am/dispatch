@@ -207,3 +207,26 @@ def test_export_then_reimport_preserves_lost_reason(client, admin_headers):
 def test_technician_cannot_export_leads(client, tech_headers):
     r = client.get("/api/leads/export", headers=tech_headers)
     assert r.status_code == 403
+
+
+def test_import_leaves_fields_alone_whose_column_is_missing(client, admin_headers):
+    full = {"business_name": "Keep My Fields Co", "phone": "514-555-0100", "contact_email": "keep@example.com",
+            "notes": "met at the fair", "value_estimate": 1200, "follow_up_date": "2026-08-01", "priority": "high"}
+    r = client.post("/api/leads", json={"title": "Big deal", **full}, headers=admin_headers)
+    assert r.status_code == 201, r.text
+    lead_id = r.json()["id"]
+
+    r = client.post("/api/leads/import", headers=admin_headers,
+                    files=_csv_file(f"ID,Business Name,Stage\n{lead_id},Keep My Fields Co,Contacted\n"))
+    assert r.json()["updated"] == 1, r.text
+    lead = client.get(f"/api/leads/{lead_id}", headers=admin_headers).json()
+    assert lead["stage"] == "contacted"
+    assert {k: lead[k] for k in full if k != "value_estimate"} == {k: v for k, v in full.items() if k != "value_estimate"}
+    assert float(lead["value_estimate"]) == 1200
+    assert lead["title"] == "Big deal"
+
+    # A column that is there but empty still clears the field.
+    client.post("/api/leads/import", headers=admin_headers,
+                files=_csv_file(f"ID,Business Name,Phone\n{lead_id},Keep My Fields Co,\n"))
+    lead = client.get(f"/api/leads/{lead_id}", headers=admin_headers).json()
+    assert (lead["phone"], lead["notes"]) == ("", "met at the fair")

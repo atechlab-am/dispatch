@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from ..database import get_db
 from ..models.models import CannedResponse, User
 from ..security import get_current_user, require_admin
@@ -27,7 +28,7 @@ class CannedResponseOut(BaseModel):
     name: str
     body: str
     created_by: int
-    created_at: datetime
+    created_at: UtcDatetime
     model_config = {"from_attributes": True}
 
 

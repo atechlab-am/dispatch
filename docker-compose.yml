@@ -40,6 +40,7 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-dispatch}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-dispatch}
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       UPLOAD_DIR: /app/uploads
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/Toronto}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}

@@ -1,4 +1,5 @@
 import axios from "axios";
+import { normalizeError } from "../apiError.js";
 import { openHtmlWindow } from "../printWindow.js";
 
 const STORAGE_KEY = "dispatch_rt";
@@ -86,6 +87,7 @@ let _refreshQueue = [];
 client.interceptors.response.use(
   (res) => res,
   async (err) => {
+    normalizeError(err);
     const original = err.config;
     if (err.response?.status !== 401 || original._retry || !_refreshToken) {
       return Promise.reject(err);

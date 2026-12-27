@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..timeutil import UtcDatetime
 from ..database import get_db
 from .. import csvutil
 from ..uploads import read_limited
@@ -42,7 +43,7 @@ class MaterialOut(BaseModel):
     description: str
     unit_price: float
     created_by: int
-    created_at: datetime
+    created_at: UtcDatetime
     model_config = {"from_attributes": True}
 
 

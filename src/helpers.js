@@ -50,3 +50,6 @@ export const invoiceLinesFromTicket = (t, travel) => {
   if (travel?.fee > 0) add(`Travel (${travel.label})`, 1, travel.fee);
   return lines;
 };
+
+// Calendar day (YYYY-MM-DD, local time) of a timestamp from the API.
+export const localDay = (iso) => (iso ? new Date(iso).toLocaleDateString("en-CA") : "");

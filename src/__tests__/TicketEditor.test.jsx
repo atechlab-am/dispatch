@@ -158,12 +158,10 @@ test("clicking Not now dismisses the prompt and still proceeds with the save", a
 });
 
 describe("Timer elapsed-time display", () => {
-  test("shows a small positive elapsed time for a timer started a few seconds ago, even when the server timestamp has no timezone suffix", async () => {
+  test("shows a small positive elapsed time for a timer started a few seconds ago", async () => {
     const { getActiveTimer } = await import("../api/timer.js");
-    // The backend serializes started_at as a naive UTC datetime with no "Z"
-    // suffix — this is exactly that shape. Parsing it as local time (the bug)
-    // would produce a negative elapsed time in any timezone behind UTC.
-    const startedAt = new Date(Date.now() - 5000).toISOString().replace("Z", "");
+    // Timestamps from the API end in "Z" (backend/tests/test_times.py guards that).
+    const startedAt = new Date(Date.now() - 5000).toISOString();
     getActiveTimer.mockResolvedValueOnce({ id: 1, started_at: startedAt, is_running: true });
 
     render(<TicketEditor ticket={baseTicket()} onSave={vi.fn()} showToast={() => {}} />);
@@ -491,4 +489,62 @@ describe("Autosave keeps edits safe", () => {
     await wait(5000);
     expect(onSave).not.toHaveBeenCalled();
   });
+});
+
+// ─── Things that must not be lost or leaked ───────────────────────────────────
+
+const SERVICE = { _id: 1, serviceId: "health_check", name: "IT Health Check", type: "flat", base: 250 };
+const HOURS = { _id: 2, date: "2026-07-01", hours: "2", rate: 110, description: "Cabling work" };
+
+test("the client PDF does not contain the internal notes", () => {
+  let html = "";
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  vi.stubGlobal("Blob", class { constructor(parts) { html = parts.join(""); } });
+  vi.stubGlobal("URL", { createObjectURL: () => "blob:x", revokeObjectURL: () => {} });
+  render(<TicketEditor ticket={{ ...baseTicket(), description: "Replace the switch", internalNotes: "pays late, charge extra" }}
+    onSave={vi.fn()} showToast={() => {}} />);
+  fireEvent.click(screen.getByText(/Export PDF/));
+  expect(html).toContain("TKT-2026-00001");
+  expect(html).not.toContain("pays late");
+  vi.unstubAllGlobals();
+  open.mockRestore();
+});
+
+test("the client type button keeps the hours, and asks before it removes services", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const onSave = vi.fn().mockResolvedValue();
+  render(<TicketEditor ticket={{ ...baseTicket(), services: [SERVICE], hourLogs: [HOURS] }} onSave={onSave} showToast={() => {}} />);
+  const saved = async () => {
+    onSave.mockClear();
+    fireEvent.click(screen.getByText("✓ Save Ticket"));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    const { clientType, services, hourLogs } = onSave.mock.calls[0][0];
+    return [clientType, services.length, hourLogs.length];
+  };
+  fireEvent.click(screen.getByRole("button", { name: "🏢" })); // already business
+  expect(confirm).not.toHaveBeenCalled();
+  expect(await saved()).toEqual(["business", 1, 1]);
+
+  fireEvent.click(screen.getByRole("button", { name: "🏠" })); // answered No
+  expect(await saved()).toEqual(["business", 1, 1]);
+
+  confirm.mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "🏠" }));
+  expect(await saved()).toEqual(["residential", 0, 1]);
+  confirm.mockRestore();
+});
+
+test("another client without an email does not inherit the previous client's", async () => {
+  const onSave = vi.fn().mockResolvedValue();
+  const clients = [
+    { id: 1, name: "Ann", company: "", client_type: "residential", email: "ann@example.com", phone: "1", address: "A" },
+    { id: 2, name: "Bob", company: "", client_type: "residential", email: "", phone: "", address: "" },
+  ];
+  render(<TicketEditor ticket={{ ...baseTicket(), clientType: "residential", clientId: 1, clientName: "Ann", clientEmail: "ann@example.com", clientPhone: "1", clientAddress: "A" }}
+    clients={clients} onSave={onSave} showToast={() => {}} />);
+  const picker = screen.getAllByRole("combobox").find(s => [...s.options].some(o => o.value === "2" && /Bob/.test(o.text)));
+  fireEvent.change(picker, { target: { value: "2" } });
+  fireEvent.click(screen.getByText("✓ Save Ticket"));
+  await waitFor(() => expect(onSave).toHaveBeenCalled());
+  expect(onSave.mock.calls[0][0]).toMatchObject({ clientId: 2, clientName: "Bob", clientEmail: "", clientPhone: "", clientAddress: "" });
 });
