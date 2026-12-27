@@ -7,6 +7,7 @@ from sqlalchemy.orm import relationship, validates
 import enum
 
 from ..database import Base
+from ..timeutil import office_today
 
 
 # Many-to-many: invoices ↔ tickets
@@ -251,7 +252,7 @@ class Quote(Base):
     project_name = Column(String(255), nullable=False, default="")
     project_id = Column(String(32), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True)
     status = Column(String(20), nullable=False, default=QuoteStatus.draft, index=True)
-    issue_date = Column(Date, nullable=False, default=date.today)
+    issue_date = Column(Date, nullable=False, default=office_today)
     expiry_date = Column(Date, nullable=True)
     notes = Column(Text, nullable=False, default="")
     subtotal = Column(Numeric(12, 2), nullable=False, default=0)
@@ -302,7 +303,7 @@ class Invoice(Base):
     client_email = Column(String(255), nullable=False, default="")
     client_address = Column(Text, nullable=False, default="")
     status = Column(String(20), nullable=False, default=InvoiceStatus.draft, index=True)
-    issue_date = Column(Date, nullable=False, default=date.today)
+    issue_date = Column(Date, nullable=False, default=office_today)
     due_date = Column(Date, nullable=True)
     notes = Column(Text, nullable=False, default="")
     subtotal = Column(Numeric(12, 2), nullable=False, default=0)
@@ -359,7 +360,7 @@ class HourLog(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     ticket_id = Column(String(32), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False, index=True)
-    date = Column(Date, nullable=False, default=date.today)
+    date = Column(Date, nullable=False, default=office_today)
     hours = Column(Numeric(6, 2), nullable=False, default=0)
     rate = Column(Numeric(10, 2), nullable=False, default=0)
     description = Column(Text, nullable=False, default="")
@@ -574,7 +575,7 @@ class InvoicePayment(Base):
     amount = Column(Numeric(12, 2), nullable=False)
     method = Column(String(50), nullable=False, default="")   # cash, cheque, e-transfer, card, other
     note = Column(String(500), nullable=False, default="")
-    payment_date = Column(Date, nullable=False, default=date.today)
+    payment_date = Column(Date, nullable=False, default=office_today)
     recorded_by = Column(Integer, ForeignKey("users.id"), nullable=True)  # null = automated (e.g. Stripe)
     stripe_payment_intent_id = Column(String(255), nullable=True, unique=True)
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
