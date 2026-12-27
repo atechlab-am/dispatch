@@ -1875,7 +1875,7 @@ export const TicketEditor = ({ ticket, onSave, onBack, onDelete, onReload, savin
   const updSvc  = (i,v) => setT(p => { const s=[...p.services]; s[i]=v; return {...p,services:s}; });
   const remSvc  = (i)   => setT(p => ({ ...p, services: p.services.filter((_,idx)=>idx!==i) }));
 
-  const addHour = () => setT(p => ({ ...p, hourLogs: [...p.hourLogs, { _id:Date.now(), date:new Date().toISOString().split("T")[0], hours:"", rate:defaultRate, description:"" }] }));
+  const addHour = () => setT(p => ({ ...p, hourLogs: [...p.hourLogs, { _id:Date.now(), date:localDay(new Date()), hours:"", rate:defaultRate, description:"" }] }));
   const updHour = (i,v) => setT(p => { const h=[...p.hourLogs]; h[i]=v; return {...p,hourLogs:h}; });
   const remHour = (i)   => setT(p => ({ ...p, hourLogs: p.hourLogs.filter((_,idx)=>idx!==i) }));
 
@@ -2812,7 +2812,7 @@ export default function App() {
   };
 
   const handleCreateInvoiceFromTicket = (t, grand) => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDay(new Date());
     const lines = invoiceLinesFromTicket(t, TRAVEL_FEES.find(f => f.id === t.travelFee));
     if (lines.length === 0) lines.push({ description: "", qty: 1, unit_price: 0, amount: 0 });
     setInvoiceDraft({

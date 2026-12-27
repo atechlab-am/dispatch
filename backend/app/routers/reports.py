@@ -11,15 +11,16 @@ All responses include a CSV download URL with the same filters baked in via quer
 The CSV is streamed directly via GET /reports/<type>/csv with identical params.
 """
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..timeutil import as_utc
+from ..timeutil import as_utc, office_zone, office_today
 from .. import config
 from ..database import get_db
 from .. import csvutil
@@ -59,6 +60,33 @@ def _resolved_at(t: Ticket) -> datetime:
     return t.resolved_at or t.updated_at
 
 
+def _office_midnight(d: date) -> datetime:
+    """Start of an office day, in UTC without an offset like the datetime columns."""
+    return datetime.combine(d, time.min, tzinfo=office_zone()).astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _closed_tickets_in_range(db: Session, df: Optional[date], dt: Optional[date]) -> list:
+    """Closed/resolved tickets finished on the office days [df, dt], filtered in SQL."""
+    finished = func.coalesce(Ticket.resolved_at, Ticket.updated_at)
+    q = db.query(Ticket).filter(Ticket.status.in_(list(CLOSED_STATUSES)))
+    if df:
+        q = q.filter(finished >= _office_midnight(df))
+    if dt:
+        q = q.filter(finished < _office_midnight(dt + timedelta(days=1)))
+    return q.all()
+
+
+def _paid_by_invoice(db: Session, invoice_ids) -> dict[str, float]:
+    """Sum of payments per invoice, aggregated in SQL and limited to the given invoice-id subquery."""
+    rows = (
+        db.query(InvoicePayment.invoice_id, func.sum(InvoicePayment.amount))
+        .filter(InvoicePayment.invoice_id.in_(invoice_ids))
+        .group_by(InvoicePayment.invoice_id)
+        .all()
+    )
+    return {inv_id: float(total or 0) for inv_id, total in rows}
+
+
 # ─── Revenue report ───────────────────────────────────────────────────────────
 
 class RevenueByMonth(BaseModel):
@@ -90,19 +118,15 @@ def revenue_report(
     df = _parse_date(date_from)
     dt = _parse_date(date_to)
 
-    invoices = db.query(Invoice).all()
-    if df:
-        invoices = [i for i in invoices if i.issue_date >= df]
-    if dt:
-        invoices = [i for i in invoices if i.issue_date <= dt]
-
     # exclude void
-    invoices = [i for i in invoices if i.status != "Void"]
+    iq = db.query(Invoice).filter(Invoice.status != "Void")
+    if df:
+        iq = iq.filter(Invoice.issue_date >= df)
+    if dt:
+        iq = iq.filter(Invoice.issue_date <= dt)
+    invoices = iq.all()
 
-    payments = db.query(InvoicePayment).all()
-    paid_by_invoice: dict[str, float] = {}
-    for p in payments:
-        paid_by_invoice[p.invoice_id] = paid_by_invoice.get(p.invoice_id, 0.0) + float(p.amount)
+    paid_by_invoice = _paid_by_invoice(db, iq.with_entities(Invoice.id).subquery().select())
 
     by_month: dict[str, dict] = {}
     by_client: dict[str, dict] = {}
@@ -186,17 +210,19 @@ def technician_report(
     df = _parse_date(date_from)
     dt = _parse_date(date_to)
 
-    tickets = db.query(Ticket).filter(Ticket.status.in_(list(CLOSED_STATUSES))).all()
-    if df:
-        tickets = [t for t in tickets if _resolved_at(t).date() >= df]
-    if dt:
-        tickets = [t for t in tickets if _resolved_at(t).date() <= dt]
+    tickets = _closed_tickets_in_range(db, df, dt)
+    tickets_by_id = {t.id: t for t in tickets}
 
-    hour_logs = db.query(HourLog).all()
+    hq = db.query(HourLog)
     if df:
-        hour_logs = [h for h in hour_logs if h.date >= df]
+        hq = hq.filter(HourLog.date >= df)
     if dt:
-        hour_logs = [h for h in hour_logs if h.date <= dt]
+        hq = hq.filter(HourLog.date <= dt)
+    # only logs on the in-range tickets are used below; chunk to stay under DB bind-param limits
+    ticket_ids = list(tickets_by_id)
+    hour_logs = []
+    for i in range(0, len(ticket_ids), 500):
+        hour_logs.extend(hq.filter(HourLog.ticket_id.in_(ticket_ids[i:i + 500])).all())
 
     users = {u.id: u.name for u in db.query(User).all()}
 
@@ -208,7 +234,7 @@ def technician_report(
         row["tickets_resolved"] += 1
 
     for h in hour_logs:
-        ticket = next((t for t in tickets if t.id == h.ticket_id), None)
+        ticket = tickets_by_id.get(h.ticket_id)
         if not ticket:
             continue
         uid_for_log = ticket.assigned_to or ticket.created_by
@@ -270,11 +296,7 @@ def sla_report(
     df = _parse_date(date_from)
     dt = _parse_date(date_to)
 
-    tickets = db.query(Ticket).filter(Ticket.status.in_(list(CLOSED_STATUSES))).all()
-    if df:
-        tickets = [t for t in tickets if _resolved_at(t).date() >= df]
-    if dt:
-        tickets = [t for t in tickets if _resolved_at(t).date() <= dt]
+    tickets = _closed_tickets_in_range(db, df, dt)
 
     priority_order = ["Urgent", "High", "Medium", "Low"]
     rows_map: dict[str, dict] = {p: {"priority": p, "total": 0, "within_sla": 0, "breached": 0, "no_sla_set": 0} for p in priority_order}
@@ -381,13 +403,12 @@ def ar_aging_report(
 ):
     if not config.FEATURE_AR_AGING:
         raise HTTPException(status_code=503, detail="This feature is disabled")
-    as_of_date = _parse_date(as_of) or datetime.now(timezone.utc).date()
+    as_of_date = _parse_date(as_of) or office_today()
 
     invoices = db.query(Invoice).filter(Invoice.status.notin_(["Paid", "Void"])).all()
-    payments = db.query(InvoicePayment).all()
-    paid_by_invoice: dict[str, float] = {}
-    for p in payments:
-        paid_by_invoice[p.invoice_id] = paid_by_invoice.get(p.invoice_id, 0.0) + float(p.amount)
+    paid_by_invoice = _paid_by_invoice(
+        db, db.query(Invoice.id).filter(Invoice.status.notin_(["Paid", "Void"])).subquery().select()
+    )
 
     bucket_totals = {b: {"label": b, "count": 0, "total": 0.0} for b in AGING_BUCKETS}
     invoice_rows: list[ARAgingInvoice] = []
@@ -484,11 +505,12 @@ def quote_conversion_report(
     df = _parse_date(date_from)
     dt = _parse_date(date_to)
 
-    quotes = db.query(Quote).all()
+    qq = db.query(Quote)
     if df:
-        quotes = [q for q in quotes if q.issue_date >= df]
+        qq = qq.filter(Quote.issue_date >= df)
     if dt:
-        quotes = [q for q in quotes if q.issue_date <= dt]
+        qq = qq.filter(Quote.issue_date <= dt)
+    quotes = qq.all()
 
     by_status_map: dict[str, dict] = {}
     for q in quotes:
@@ -507,8 +529,17 @@ def quote_conversion_report(
     approval_to_ticket_rate = round(ticket_created_count / approved_count * 100, 1) if approved_count else 0.0
     approval_to_invoice_rate = round(invoice_converted_count / approved_count * 100, 1) if approved_count else 0.0
 
-    tickets_by_id = {t.id: t for t in db.query(Ticket).all()}
-    invoices_by_id = {i.id: i for i in db.query(Invoice).all()}
+    # load only the tickets/invoices the in-range quotes reference
+    ref_ticket_ids = {q.ticket_id for q in ticket_created}
+    ref_invoice_ids = {q.converted_invoice_id for q in invoice_converted}
+    tickets_by_id = (
+        {t.id: t for t in db.query(Ticket).filter(Ticket.id.in_(ref_ticket_ids)).all()}
+        if ref_ticket_ids else {}
+    )
+    invoices_by_id = (
+        {i.id: i for i in db.query(Invoice).filter(Invoice.id.in_(ref_invoice_ids)).all()}
+        if ref_invoice_ids else {}
+    )
 
     approval_to_ticket_deltas = []
     for q in ticket_created:

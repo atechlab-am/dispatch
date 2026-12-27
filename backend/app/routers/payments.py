@@ -26,6 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
 from .. import config
+from ..timeutil import office_today
 from ..database import SessionLocal
 from ..models.models import Invoice, InvoicePayment, InvoiceStatus, Notification, User, UserRole
 from ..notifications import create_notification
@@ -115,7 +116,7 @@ def _handle_checkout_paid(session: dict) -> None:
             amount=amount,
             method="stripe",
             note="Paid online via Stripe" + (f" — {problem}" if problem else ""),
-            payment_date=datetime.now(timezone.utc).date(),
+            payment_date=office_today(),
             recorded_by=None,
             stripe_payment_intent_id=payment_intent,
             created_at=datetime.now(timezone.utc),

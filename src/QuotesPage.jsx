@@ -1,3 +1,4 @@
+import { localDay } from "./helpers.js";
 import { taxOptions } from "./taxRates.js";
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -59,7 +60,7 @@ const ITEM_TYPES = ["Labor", "Material", "Service"];
 const EMPTY_LINE = { description: "", item_type: "Labor", qty: 1, unit_price: 0, amount: 0 };
 const EMPTY_QUOTE = {
   client_id: null, client_name: "", client_email: "", client_address: "", project_name: "",
-  issue_date: new Date().toISOString().slice(0, 10),
+  issue_date: localDay(new Date()),
   expiry_date: "", notes: "", tax_rate: 0, lines: [{ ...EMPTY_LINE }],
 };
 

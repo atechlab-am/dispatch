@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [1.76.2] — 2026-12-27
 
 ### Fixed — tickets
 - Internal notes were printed on the client PDF. They no longer are.
@@ -18,6 +18,8 @@
 - The SLA and technician reports took the last change as the moment a ticket was resolved, so invoicing or payment
   made work late and moved it to another month. Tickets now keep `resolved_at`; migration `0057` fills it for existing
   tickets from their history.
+- Those reports now count days in the office time zone, and read only the period asked for instead of all records.
+- After 7 or 8 pm, new invoices, quotes, payments and labour lines got tomorrow's date.
 
 ### Fixed — other
 - Importing leads with an `id` column emptied every field whose column was not in the file. Those are now left alone.

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from ..timeutil import UtcDatetime
+from ..timeutil import UtcDatetime, office_today
 from ..database import get_db
 from ..ids import next_id
 from ..models.models import Project, Quote, QuoteStatus, Ticket, Invoice, User
@@ -135,7 +135,7 @@ def create_project(
         project_id=project.id,
         project_name=body.name,
         status=QuoteStatus.draft,
-        issue_date=date.today(),
+        issue_date=office_today(),
         subtotal=0,
         tax_rate=0,
         tax_amount=0,

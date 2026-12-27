@@ -62,7 +62,7 @@ const PAYMENT_METHODS = ["Cash", "Cheque", "E-Transfer", "Credit Card", "Debit",
 const EMPTY_LINE = { description: "", qty: 1, unit_price: 0, amount: 0 };
 const EMPTY_INVOICE = {
   ticket_id: null, client_id: null, client_name: "", client_email: "", client_address: "",
-  status: "Draft", issue_date: new Date().toISOString().slice(0, 10),
+  status: "Draft", issue_date: localDay(new Date()),
   due_date: "", notes: "", tax_rate: 0, lines: [{ ...EMPTY_LINE }],
 };
 
@@ -74,7 +74,7 @@ function PaymentsPanel({ invoice, showToast, onRefresh, isAdmin = false }) {
   const [payments, setPayments]   = useState([]);
   const [loading, setLoading]     = useState(true);
   const [showForm, setShowForm]   = useState(false);
-  const [form, setForm]           = useState({ amount: "", method: "Cash", note: "", payment_date: new Date().toISOString().slice(0, 10) });
+  const [form, setForm]           = useState({ amount: "", method: "Cash", note: "", payment_date: localDay(new Date()) });
   const [saving, setSaving]       = useState(false);
 
   const load = useCallback(async () => {
@@ -93,7 +93,7 @@ function PaymentsPanel({ invoice, showToast, onRefresh, isAdmin = false }) {
       await recordPayment(invoice.id, { ...form, amount: Number(form.amount) });
       showToast("Payment recorded.", "ok");
       setShowForm(false);
-      setForm({ amount: "", method: "Cash", note: "", payment_date: new Date().toISOString().slice(0, 10) });
+      setForm({ amount: "", method: "Cash", note: "", payment_date: localDay(new Date()) });
       await load();
       onRefresh();
     } catch (err) {

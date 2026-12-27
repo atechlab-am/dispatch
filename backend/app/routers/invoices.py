@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from ..timeutil import UtcDatetime
+from ..timeutil import office_today, UtcDatetime
 from ..billing import money as _money, ticket_lines
 from ..database import get_db
 from ..ids import next_id
@@ -48,7 +48,7 @@ class InvoiceIn(BaseModel):
     client_email: str = Field("", max_length=255)
     client_address: str = Field("", max_length=1000)
     status: InvoiceStatus = InvoiceStatus.draft
-    issue_date: date = Field(default_factory=date.today)
+    issue_date: date = Field(default_factory=office_today)
     due_date: Optional[date] = None
     notes: str = Field("", max_length=5000)
     tax_rate: float = Field(0, ge=0, le=1)   # a fraction: 0.13 is 13%
@@ -92,7 +92,7 @@ class PaymentIn(BaseModel):
     amount: float = Field(..., gt=0)
     method: str = Field("", max_length=50)
     note: str = Field("", max_length=500)
-    payment_date: date = Field(default_factory=date.today)
+    payment_date: date = Field(default_factory=office_today)
 
 
 class PaymentOut(BaseModel):

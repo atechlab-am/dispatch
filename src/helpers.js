@@ -51,5 +51,6 @@ export const invoiceLinesFromTicket = (t, travel) => {
   return lines;
 };
 
-// Calendar day (YYYY-MM-DD, local time) of a timestamp from the API.
+// Calendar day (YYYY-MM-DD, local time) of a timestamp from the API, or of a Date.
+// toISOString() gives the UTC day: after 7 or 8 pm in Quebec that is already tomorrow.
 export const localDay = (iso) => (iso ? new Date(iso).toLocaleDateString("en-CA") : "");

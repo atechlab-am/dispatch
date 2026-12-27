@@ -6,7 +6,7 @@ import pytest
 from app import config
 from app.database import SessionLocal
 from app.models.models import Ticket
-from app.timeutil import office_time
+from app.timeutil import office_time, office_today
 
 BODY = {"ticket_type": "Incident", "status": "Open", "priority": "High", "client_type": "business",
         "client_name": "Time Co", "title": "Clock", "service_lines": [], "hour_logs": [], "materials_used": []}
@@ -93,3 +93,28 @@ def test_sla_report_ignores_later_changes(client, admin_headers, ticket):
     march = high("2031-03-01", "2031-03-31")
     assert (march["total"], march["within_sla"], march["breached"]) == (1, 1, 0)
     assert high("2031-04-01", "2031-04-30")["total"] == 0
+
+
+def test_reports_use_the_office_day(client, admin_headers, ticket, monkeypatch):
+    """Solved March 31 at 9 pm in Quebec: that is April 1 in UTC, but it belongs to March."""
+    monkeypatch.setattr(config, "APP_TIMEZONE", "America/Toronto")
+    tid = ticket["id"]
+    _save(client, admin_headers, tid, status="Resolved")
+    _set(tid, resolved_at=datetime(2032, 4, 1, 1, 0), updated_at=datetime(2032, 5, 1))
+
+    def total(report, date_from, date_to):
+        r = client.get(f"/api/reports/{report}?date_from={date_from}&date_to={date_to}", headers=admin_headers)
+        return sum(row.get("total", row.get("tickets_resolved")) for row in r.json()["rows"])
+
+    for report in ("sla", "technician"):
+        assert total(report, "2032-03-31", "2032-03-31") == 1, report
+        assert total(report, "2032-04-01", "2032-05-31") == 0, report
+
+
+def test_office_today(monkeypatch):
+    seen = {datetime.now(timezone(timedelta(hours=h))).date() for h in (14, -11)}
+    days = set()
+    for zone in ("Pacific/Kiritimati", "Pacific/Pago_Pago"):  # 25 hours apart: never the same day
+        monkeypatch.setattr(config, "APP_TIMEZONE", zone)
+        days.add(office_today())
+    assert days == seen and len(days) == 2

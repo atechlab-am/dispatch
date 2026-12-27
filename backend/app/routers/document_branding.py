@@ -5,7 +5,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from ..timeutil import UtcDatetime
+from ..timeutil import UtcDatetime, office_today
 from ..branding_validation import HexColor, ImageUrl, check_template_html
 from ..database import get_db
 from ..models.models import DocumentBranding, User
@@ -79,7 +79,7 @@ def _sample_invoice_context() -> dict:
         "paid_stamp_html": "",
         "client_name": "Acme Corp", "client_email_html": "<p>billing@acme.example.com</p>",
         "address_html": "<p style='white-space:pre-line'>123 Main St, Springfield</p>",
-        "issue_date": str(date.today()), "due_date_html": "<p><strong>Due Date:</strong> 2026-08-01</p>",
+        "issue_date": str(office_today()), "due_date_html": "<p><strong>Due Date:</strong> 2026-08-01</p>",
         "tickets_html": "<p><strong>Ticket:</strong> TKT-2026-00042</p>",
         "lines_html": (
             "<tr><td style='padding:8px 12px;border-bottom:1px solid #e2e8f0'>Server health check</td>"
@@ -103,7 +103,7 @@ def _sample_quote_context() -> dict:
         "quote_id": "QUO-2026-00001", "status": "Sent", "status_color": "#2563EB",
         "client_name": "Acme Corp", "client_email_html": "<p>billing@acme.example.com</p>",
         "project_html": "<p><strong>Project:</strong> Office Network Upgrade</p>",
-        "issue_date": str(date.today()), "expiry_html": "<p><strong>Expires:</strong> 2026-08-01</p>",
+        "issue_date": str(office_today()), "expiry_html": "<p><strong>Expires:</strong> 2026-08-01</p>",
         "lines_html": (
             "<tr><td style='padding:8px 12px;border-bottom:1px solid #e2e8f0'>Consulting</td>"
             "<td style='padding:8px 12px;border-bottom:1px solid #e2e8f0;text-align:center'>2</td>"

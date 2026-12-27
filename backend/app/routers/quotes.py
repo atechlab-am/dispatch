@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from ..timeutil import UtcDatetime
+from ..timeutil import UtcDatetime, office_today
 from ..database import get_db
 from ..ids import next_id
 from ..models.models import (
@@ -52,7 +52,7 @@ class QuoteIn(BaseModel):
     client_email: str = Field("", max_length=255)
     client_address: str = Field("", max_length=1000)
     project_name: str = Field("", max_length=255)
-    issue_date: date = Field(default_factory=date.today)
+    issue_date: date = Field(default_factory=office_today)
     expiry_date: Optional[date] = None
     notes: str = Field("", max_length=5000)
     tax_rate: float = Field(0, ge=0, le=1)   # a fraction: 0.13 is 13%
@@ -283,7 +283,7 @@ def _auto_create_ticket_from_quote(db: Session, q: Quote, current_user: User):
         for line in q.lines:
             db.add(HourLog(
                 ticket_id=ticket.id,
-                date=date.today(),
+                date=office_today(),
                 hours=1,
                 rate=line.amount,
                 description=f"[{line.item_type}] {line.description}",
@@ -368,7 +368,7 @@ def convert_quote_to_invoice(
         client_email=q.client_email,
         client_address=q.client_address,
         status=InvoiceStatus.draft,
-        issue_date=date.today(),
+        issue_date=office_today(),
         notes=q.notes,
         subtotal=q.subtotal,
         tax_rate=q.tax_rate,
