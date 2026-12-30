@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.77.1] — 2026-12-30
+
+No database changes.
+
+### Changed
+
+- New Dispatch logo: the default browser tab icon, the first-time setup screen and the footer. Logos and icons you set in Settings are not affected
+- The project moved on GitHub to `atechsolutionsqc/dispatch`: the install commands, install scripts and footer link use the new address. GitHub redirects the old one for now; to update an existing install, run `git remote set-url origin https://github.com/atechsolutionsqc/dispatch.git` (or the SSH address if you use SSH) and change `GITHUB_REPO` in `.env` if it is set
+- The setup screen shows a made-up name as its example
+
 ## [1.77.0] — 2026-12-27
 
 Second round of fixes from the code review. Migration `0058` runs at the first start.

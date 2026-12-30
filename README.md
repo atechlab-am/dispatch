@@ -12,12 +12,12 @@ Fresh-machine installer — checks for git/Docker, clones the repo, generates a 
 
 **Linux / macOS:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/atechlab-am/dispatch/main/scripts/linux/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/atechsolutionsqc/dispatch/main/scripts/linux/install.sh | bash
 ```
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/atechlab-am/dispatch/main/scripts/windows/install.ps1 | iex
+irm https://raw.githubusercontent.com/atechsolutionsqc/dispatch/main/scripts/windows/install.ps1 | iex
 ```
 
 Either script clones into `./dispatch` by default (override with `INSTALL_DIR=/path ./install.sh` or `-InstallDir` on Windows). If you've already cloned the repo yourself, just run `scripts/linux/install.sh` or `scripts\windows\install.ps1` from inside it instead — it detects the existing checkout and skips cloning.

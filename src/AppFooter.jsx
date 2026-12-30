@@ -1,7 +1,7 @@
 // Footer pinned to the bottom of the window, centered over the page content (not the sidebar).
 // Line 1: attribution. Line 2: running version + GitHub link.
 export const FOOTER_CREATED_BY = "ATechSolutions";
-export const FOOTER_REPO_URL = "https://github.com/atechlab-am/dispatch";
+export const FOOTER_REPO_URL = "https://github.com/atechsolutionsqc/dispatch";
 // Reserve this much space at the bottom of the page content so the fixed footer never covers it.
 export const FOOTER_HEIGHT = 42;
 

@@ -121,7 +121,7 @@ export default function SetupPage({ onComplete }) {
                 type="text"
                 value={account.name}
                 onChange={e => upAccount("name", e.target.value)}
-                placeholder="e.g. Anthony Martins"
+                placeholder="e.g. Jane Smith"
                 autoFocus
                 required
               />

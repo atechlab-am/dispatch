@@ -16,7 +16,7 @@ test("omits the version when the API didn't provide one, keeps the attribution",
 test("links to the GitHub repo in a new tab without leaking the opener", () => {
   render(<AppFooter version="1.56.1" />);
   const link = screen.getByRole("link", { name: "GitHub" });
-  expect(link).toHaveAttribute("href", "https://github.com/atechlab-am/dispatch");
+  expect(link).toHaveAttribute("href", "https://github.com/atechsolutionsqc/dispatch");
   expect(link).toHaveAttribute("target", "_blank");
   expect(link.getAttribute("rel")).toContain("noopener");
 });

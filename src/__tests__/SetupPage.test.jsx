@@ -9,7 +9,7 @@ vi.mock("../api/setup.js", () => ({
 import { completeSetup } from "../api/setup.js";
 
 const fillAccountStep = () => {
-  fireEvent.change(screen.getByPlaceholderText(/Anthony Martins/i), { target: { value: "Admin User" } });
+  fireEvent.change(screen.getByPlaceholderText(/Jane Smith/i), { target: { value: "Admin User" } });
   fireEvent.change(screen.getByPlaceholderText(/you@example/i), { target: { value: "admin@test.com" } });
   fireEvent.change(screen.getByPlaceholderText(/At least 8 characters/i), { target: { value: "goodpassword" } });
   fireEvent.change(screen.getByPlaceholderText(/Repeat your password/i), { target: { value: "goodpassword" } });
@@ -20,7 +20,7 @@ describe("SetupPage", () => {
 
   it("renders step 1: the admin account form", () => {
     render(<SetupPage onComplete={() => {}} />);
-    expect(screen.getByPlaceholderText(/Anthony Martins/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Jane Smith/i)).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/you@example/i)).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/At least 8 characters/i)).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/Repeat your password/i)).toBeInTheDocument();
@@ -28,7 +28,7 @@ describe("SetupPage", () => {
 
   it("shows error when passwords do not match", async () => {
     render(<SetupPage onComplete={() => {}} />);
-    fireEvent.change(screen.getByPlaceholderText(/Anthony Martins/i), { target: { value: "Admin" } });
+    fireEvent.change(screen.getByPlaceholderText(/Jane Smith/i), { target: { value: "Admin" } });
     fireEvent.change(screen.getByPlaceholderText(/you@example/i), { target: { value: "a@a.com" } });
     fireEvent.change(screen.getByPlaceholderText(/At least 8 characters/i), { target: { value: "password1" } });
     fireEvent.change(screen.getByPlaceholderText(/Repeat your password/i), { target: { value: "different1" } });
@@ -39,7 +39,7 @@ describe("SetupPage", () => {
 
   it("shows error when password is too short", async () => {
     render(<SetupPage onComplete={() => {}} />);
-    fireEvent.change(screen.getByPlaceholderText(/Anthony Martins/i), { target: { value: "Admin" } });
+    fireEvent.change(screen.getByPlaceholderText(/Jane Smith/i), { target: { value: "Admin" } });
     fireEvent.change(screen.getByPlaceholderText(/you@example/i), { target: { value: "a@a.com" } });
     fireEvent.change(screen.getByPlaceholderText(/At least 8 characters/i), { target: { value: "short" } });
     fireEvent.change(screen.getByPlaceholderText(/Repeat your password/i), { target: { value: "short" } });

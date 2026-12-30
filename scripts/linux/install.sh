@@ -16,7 +16,7 @@
 # existing .env (it's left untouched if already present).
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/atechlab-am/dispatch/main/scripts/linux/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/atechsolutionsqc/dispatch/main/scripts/linux/install.sh | bash
 #   # or, if you already cloned the repo:
 #   ./scripts/linux/install.sh
 #
@@ -27,7 +27,7 @@
 
 set -euo pipefail
 
-REPO_URL="${REPO_URL:-https://github.com/atechlab-am/dispatch.git}"
+REPO_URL="${REPO_URL:-https://github.com/atechsolutionsqc/dispatch.git}"
 GIT_REF="${GIT_REF:-main}"
 
 echo "=================================================================="

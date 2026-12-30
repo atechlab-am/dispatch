@@ -34,7 +34,7 @@
 
 set -euo pipefail
 
-REPO_URL="${REPO_URL:-https://github.com/atechlab-am/dispatch.git}"
+REPO_URL="${REPO_URL:-https://github.com/atechsolutionsqc/dispatch.git}"
 GIT_REF="${GIT_REF:-main}"
 PORTAL_PORT="${PORTAL_PORT:-8080}"
 

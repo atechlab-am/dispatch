@@ -44,7 +44,7 @@
 [CmdletBinding()]
 param(
     [string]$InstallDir = (Join-Path (Get-Location) "dispatch"),
-    [string]$RepoUrl = "https://github.com/atechlab-am/dispatch.git",
+    [string]$RepoUrl = "https://github.com/atechsolutionsqc/dispatch.git",
     [string]$GitRef = "main",
     [int]$PortalPort = 8080
 )
