@@ -96,9 +96,7 @@ export default function SetupPage({ onComplete }) {
 
         {/* Header */}
         <div style={{ textAlign: "center", marginBottom: 32 }}>
-          <div style={{ fontWeight: 800, fontSize: 26, color: brand.blue, letterSpacing: "-0.3px", marginBottom: 6 }}>
-            Your<span style={{ color: brand.accent }}>Company</span>
-          </div>
+          <img src="/favicon.svg" alt="" width={56} height={56} style={{ marginBottom: 10 }} />
           <div style={{ fontWeight: 700, fontSize: 16, color: brand.text, marginBottom: 8 }}>Welcome to Dispatch</div>
           <div style={{ fontSize: 13, color: brand.muted, lineHeight: 1.5 }}>
             {step === 1

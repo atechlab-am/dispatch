@@ -131,7 +131,7 @@
 
 ### Navigation
 - Mobile friendly: below 768px the sidebar is a slide-out menu opened from the top bar, forms and grids stack, tables scroll sideways, and modals fit the screen (staff app and client portal)
-- Footer pinned to the bottom of the window, centered: "Built By: ATechSolutions", then the running app version with a GitHub link (staff app only)
+- Footer pinned to the bottom of the window, centered: "Built By: ATechSolutions", then the Dispatch logo and running version with a GitHub link (staff app only)
 - Sidebar: Dashboard, Tickets, Clients, Billing, Documents, Reports (Docs and Settings pinned at the bottom)
 - Related views are tabs at the top of each section: **Tickets** (Tickets · Schedule · Recurring), **Clients** (Clients · Leads · Portal, admin only), **Billing** (Invoices · Quotes · Projects). Tabs for disabled features (`FEATURE_SCHEDULING`, `FEATURE_LEADS`, `FEATURE_QUOTES`) are hidden
 
