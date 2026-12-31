@@ -19,8 +19,9 @@ const CSP = [
 export function prepareHtml(html) {
   const stripped = String(html ?? "").replace(/<script\b[\s\S]*?<\/script\s*>/gi, "");
   const meta = `<meta http-equiv="Content-Security-Policy" content="${CSP}">`;
-  return /<head[^>]*>/i.test(stripped)
-    ? stripped.replace(/<head[^>]*>/i, m => `${m}${meta}`)
+  const head = /<head(\s[^>]*)?>/i;   // not <header>: a CSP <meta> outside <head> is ignored
+  return head.test(stripped)
+    ? stripped.replace(head, m => `${m}${meta}`)
     : `<!doctype html><html><head><meta charset="utf-8">${meta}</head><body>${stripped}</body></html>`;
 }
 

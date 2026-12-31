@@ -226,6 +226,36 @@ def test_blocked_routes_ignore_the_host_header(client, admin_headers, host):
     assert client.get("/api/backups", headers=headers).status_code == 403
 
 
+@pytest.mark.parametrize("scope", ["write", "full"])
+def test_blocked_routes_cannot_be_reached_with_a_newline_in_the_path(client, admin_headers, scope):
+    """%0A before an id still reaches the route (ids are read with the whitespace stripped)."""
+    r = client.post("/api/users", json={"email": f"nl-{scope}@test.com", "name": "Nl", "password": "originalpw1",
+                                        "role": "technician"}, headers=admin_headers)
+    assert r.status_code == 201, r.text
+    uid = r.json()["id"]
+    other = _create(client, admin_headers)
+    h = _bearer(_create(client, admin_headers, scope=scope)["key"])
+    body = {"email": f"nl-{scope}@test.com", "name": "Nl", "role": "admin", "active": True, "password": "takenover1"}
+    assert client.put(f"/api/users/%0A{uid}", json=body, headers=h).status_code == 403
+    assert client.patch("/api/portal/accounts/%0A1", json={"password": "takenover1"}, headers=h).status_code == 403
+    assert client.delete(f"/api/api-keys/%0A{other['id']}", headers=h).status_code == 403
+
+
+def test_no_blocked_route_opens_up_with_a_newline_in_an_id():
+    import re
+
+    from app.apikeys import route_blocked
+    from app.main import app
+    missed = []
+    for template, ops in app.openapi()["paths"].items():
+        plain = re.sub(r"\{[^}]+\}", "7", template)
+        variants = [plain + "\n"] + [re.sub(r"\{[^}]+\}", v, template) for v in ("\n7", "7\n")]
+        for method in (m.upper() for m in ops):
+            if route_blocked(method, plain):
+                missed += [(method, p) for p in variants if not route_blocked(method, p)]
+    assert missed == []
+
+
 def test_every_deleting_post_route_is_closed_to_write_keys():
     from app.apikeys import scope_allows
     from app.main import app

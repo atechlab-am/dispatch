@@ -75,8 +75,9 @@ fi
 
 # Load POSTGRES_DB / POSTGRES_USER / POSTGRES_PASSWORD from .env without
 # executing the whole file (it may contain other shell-unsafe values).
-POSTGRES_DB=$(grep -E '^POSTGRES_DB=' .env | tail -1 | cut -d= -f2-)
-POSTGRES_USER=$(grep -E '^POSTGRES_USER=' .env | tail -1 | cut -d= -f2-)
+# "|| true": a missing line must fall through to the default, not end the script without a word.
+POSTGRES_DB=$(grep -E '^POSTGRES_DB=' .env | tail -1 | cut -d= -f2- || true)
+POSTGRES_USER=$(grep -E '^POSTGRES_USER=' .env | tail -1 | cut -d= -f2- || true)
 POSTGRES_DB="${POSTGRES_DB:-dispatch}"
 POSTGRES_USER="${POSTGRES_USER:-dispatch}"
 
@@ -197,8 +198,10 @@ fi
 
 docker compose up -d postgres
 echo "    Waiting for Postgres to accept connections..."
+# Ask over TCP: while a new volume is being set up, the image runs a temporary server on the local socket
+# only, which is stopped again moments later.
 for i in $(seq 1 30); do
-  if docker compose exec -T postgres pg_isready -U "$POSTGRES_USER" > /dev/null 2>&1; then
+  if docker compose exec -T postgres pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" > /dev/null 2>&1; then
     break
   fi
   sleep 2

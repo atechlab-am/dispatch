@@ -988,6 +988,7 @@ def _send_invoice_email(inv: Invoice, to: str, message: str, db: Session) -> Non
 
     mail._send(to, f"Invoice {inv.id} from {branding.company_name}", html)
     # mark as Sent if still Draft
+    db.refresh(inv, with_for_update={"of": Invoice})   # it may have been paid or voided while the mail went out
     if inv.status == InvoiceStatus.draft:
         inv.status = InvoiceStatus.sent
         db.commit()

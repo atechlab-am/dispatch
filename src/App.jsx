@@ -693,6 +693,10 @@ const TimerControl = ({ ticketId, onStopped }) => {
       const log = await stopTimer(ticketId);
       setActive(null);
       onStopped?.(log);
+    } catch (err) {
+      if (err?.response?.status !== 404) throw err;
+      // Someone else stopped it: show what the server has now.
+      setActive(await getActiveTimer(ticketId).catch(() => null));
     } finally { setLoading(false); }
   };
 
@@ -739,10 +743,14 @@ export const NewTicketModal = ({ onCreate, onCancel, clients, templates, users }
 
   const typeIcons = { Incident:"🔥", Request:"📋", "Change Request":"🔄" };
 
+  const [template, setTemplate] = useState(null); // the one applied; its notes and travel fee go with the ticket
   const applyTemplate = (tpl) => {
     setTicketType(tpl.ticket_type);
     setPriority(tpl.priority);
     setTitle(tpl.title);
+    // A template without a description keeps what was typed, but not the previous template's text.
+    setDescription(d => tpl.description || (d === template?.description ? "" : d));
+    setTemplate(tpl);
   };
 
   // Same grouping logic as ticket editor
@@ -786,6 +794,7 @@ export const NewTicketModal = ({ onCreate, onCancel, clients, templates, users }
       ticketType, clientType, title: title.trim(), description: description.trim(), priority,
       clientId: effectiveClientId, selectedCompany, selectedContact,
       assignedTo, workLocation, needsScheduling,
+      internalNotes: template?.internal_notes, travelFee: template?.travel_fee,
     });
     setSaving(false);
   };
@@ -2760,6 +2769,7 @@ export default function App() {
     setSearch("");
     setStatus(status || "Active");
     setQuickFilter(quick || null);
+    setAssigneeFilter(null);   // the dashboard counted everyone's tickets
     navigate("/tickets");
   };
 
@@ -2770,10 +2780,12 @@ export default function App() {
   // the page it was made for.
   useEffect(() => {
     if (authed && /^\/(tickets|recurring)/.test(pathname)) loadClients();
+    // Tickets arrive by email, the portal and schedules: opening the list shows what is there now.
+    if (authed && pathname === "/tickets") loadList();
     if (pathname !== "/invoices/new") setInvoiceDraft(null);
   }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleCreate = async ({ ticketType, clientType, title, description, priority, clientId, selectedCompany, selectedContact, assignedTo, workLocation, needsScheduling }) => {
+  const handleCreate = async ({ ticketType, clientType, title, description, priority, clientId, selectedCompany, selectedContact, assignedTo, workLocation, needsScheduling, internalNotes, travelFee }) => {
     try {
       const rec = clients.find(c => c.id === clientId);
       // Build display name: "Company — Contact" when a contact is selected, else company or name
@@ -2792,11 +2804,11 @@ export default function App() {
         client_phone:  phone,
         client_address:address,
         title,
-        description: description || "", internal_notes: "",
+        description: description || "", internal_notes: internalNotes || "",
         assigned_to: assignedTo ?? null,
         work_location: workLocation ?? "on_site",
         needs_scheduling: needsScheduling ?? true,
-        travel_fee: "travel_none", service_lines: [], hour_logs: [], materials_used: [],
+        travel_fee: travelFee || "travel_none", service_lines: [], hour_logs: [], materials_used: [],
       });
       setNewModal(false);
       navigate(`/tickets/${created.id}`);

@@ -79,6 +79,25 @@ def test_technician_report_date_filter_accepted(client, admin_headers):
     assert r.status_code == 200
 
 
+def test_technician_report_keeps_hours_of_a_ticket_nobody_owns(client, admin_headers):
+    """A ticket that arrived by email has no creator; unassigned, its hours used to vanish from the report."""
+    from app import database
+    from app.models.models import Ticket
+
+    def unknown_hours():
+        rows = client.get("/api/reports/technician", headers=admin_headers).json()["rows"]
+        return sum(r["total_hours"] for r in rows if r["technician_name"] == "Unknown")
+
+    before = unknown_hours()
+    tid = client.post("/api/tickets", headers=admin_headers, json={
+        "status": "Resolved", "hour_logs": [{"date": date.today().isoformat(), "hours": 2.5, "rate": 100}],
+    }).json()["id"]
+    with database.SessionLocal() as db:
+        db.query(Ticket).filter(Ticket.id == tid).update({"created_by": None})
+        db.commit()
+    assert unknown_hours() == before + 2.5
+
+
 def test_technician_csv_returns_csv(client, admin_headers):
     r = client.get("/api/reports/technician/csv", headers=admin_headers)
     assert r.status_code == 200

@@ -180,6 +180,8 @@ async def import_materials_csv(
         if unit_price_raw:
             try:
                 unit_price = _parse_unit_price(unit_price_raw)
+                if not abs(unit_price) < 1e10:   # also refuses nan and inf
+                    raise ValueError
             except ValueError:
                 errors.append(ImportRowError(row=row_num, message=f"Invalid unit_price: {unit_price_raw!r}"))
                 continue

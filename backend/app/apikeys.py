@@ -43,12 +43,13 @@ _ANY = None  # "every method" in BLOCKED_ROUTES
 # (methods, path pattern) that never accept an API key, whatever its scope. Matched against the full
 # request path. Keep these to account/security surfaces: a key must not be able to mint more keys,
 # change passwords or 2FA, manage user or portal accounts, or run/restore backups.
+# Match on the prefix only, never with ".*": "." stops at a newline, but an id such as %0A5 still routes.
 BLOCKED_ROUTES: list[tuple[Optional[set[str]], re.Pattern]] = [
-    (_ANY, re.compile(r"^/api/auth/(?!me$).*")),          # login/refresh/logout/2FA; GET /api/auth/me stays allowed
-    (_ANY, re.compile(r"^/api/api-keys(/.*)?$")),          # keys are managed from a signed-in session only
-    (_ANY, re.compile(r"^/api/backups(/.*)?$")),           # backup runs and restore
-    ({"POST", "PUT", "PATCH", "DELETE"}, re.compile(r"^/api/users(/.*)?$")),            # staff accounts, passwords
-    ({"POST", "PUT", "PATCH", "DELETE"}, re.compile(r"^/api/portal/accounts(/.*)?$")),  # client portal accounts
+    (_ANY, re.compile(r"^/api/auth/(?!me$)")),          # login/refresh/logout/2FA; GET /api/auth/me stays allowed
+    (_ANY, re.compile(r"^/api/api-keys(/|$)")),          # keys are managed from a signed-in session only
+    (_ANY, re.compile(r"^/api/backups(/|$)")),           # backup runs and restore
+    ({"POST", "PUT", "PATCH", "DELETE"}, re.compile(r"^/api/users(/|$)")),            # staff accounts, passwords
+    ({"POST", "PUT", "PATCH", "DELETE"}, re.compile(r"^/api/portal/accounts(/|$)")),  # client portal accounts
 ]
 
 # Routes that delete although they are POSTs; a write key may not call them.

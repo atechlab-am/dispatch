@@ -23,9 +23,23 @@ vi.mock("../api/clients.js", () => ({ listClients: vi.fn().mockResolvedValue([])
 vi.mock("../api/materials.js", () => ({ listMaterials: vi.fn().mockResolvedValue([]) }));
 vi.mock("../api/client.js", () => ({ openPdfWithAuth: vi.fn() }));
 
-import { getQuote, listQuotes, sendQuoteEmail } from "../api/quotes.js";
+import { getQuote, listQuotes, sendQuoteEmail, updateQuote } from "../api/quotes.js";
 
 const noop = () => {};
+
+test("saving a draft keeps the ticket it was written for", async () => {
+  const quote = {
+    id: "QUO-2026-00007", ticket_id: "TKT-2026-00003", client_id: null, client_name: "Acme Corp", client_email: "",
+    client_address: "", project_name: "", status: "Draft", issue_date: "2026-06-01", expiry_date: null, notes: "",
+    tax_rate: 0, lines: [{ description: "Work", item_type: "Labor", qty: 1, unit_price: 10, amount: 10 }],
+  };
+  updateQuote.mockResolvedValueOnce(quote);
+  const { container } = render(
+    <MemoryRouter><QuoteEditor quote={quote} onSave={noop} onCancel={noop} showToast={noop} /></MemoryRouter>
+  );
+  fireEvent.submit(container.querySelector("form"));
+  await waitFor(() => expect(updateQuote).toHaveBeenCalledWith(quote.id, expect.objectContaining({ ticket_id: "TKT-2026-00003" })));
+});
 
 test("quote list renders rows from the API", async () => {
   render(

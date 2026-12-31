@@ -175,6 +175,17 @@ describe("Timer elapsed-time display", () => {
     expect(s).toBeGreaterThanOrEqual(0);
     expect(s).toBeLessThan(30);
   });
+
+  test("drops the Stop button when someone else has already stopped the timer", async () => {
+    const { getActiveTimer, stopTimer } = await import("../api/timer.js");
+    getActiveTimer.mockResolvedValueOnce({ id: 1, started_at: new Date().toISOString(), is_running: true });
+    stopTimer.mockRejectedValueOnce({ response: { status: 404 } });
+
+    render(<TicketEditor ticket={baseTicket()} onSave={vi.fn()} showToast={() => {}} />);
+    fireEvent.click(await screen.findByText("■ Stop Timer"));
+
+    await waitFor(() => expect(screen.queryByText("■ Stop Timer")).not.toBeInTheDocument());
+  });
 });
 
 describe("Autosave pending indicator", () => {

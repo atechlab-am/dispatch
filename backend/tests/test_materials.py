@@ -113,6 +113,15 @@ def test_import_csv_defaults_description_and_price(client, admin_headers):
     assert row["unit_price"] == 0
 
 
+def test_import_csv_refuses_prices_that_are_not_a_storable_number(client, admin_headers):
+    csv_content = "name,unit_price\nNan Price,NaN\nInf Price,inf\nHuge Price,1e20\n"
+    r = client.post("/api/materials/import", headers=admin_headers, files=_csv_file(csv_content))
+    assert r.status_code == 200
+    assert r.json()["created"] == 0
+    assert {e["row"] for e in r.json()["errors"]} == {2, 3, 4}
+    assert client.get("/api/materials", headers=admin_headers).status_code == 200
+
+
 def test_import_csv_reports_per_row_errors_without_blocking_valid_rows(client, admin_headers):
     csv_content = (
         "name,description,unit_price\n"

@@ -36,6 +36,26 @@ test("creating a ticket sends description, assigned technician, and scheduling f
   })));
 });
 
+test("applying a template sends its description, internal notes and travel fee", async () => {
+  const onCreate = vi.fn().mockResolvedValue();
+  const templates = [
+    { id: 1, name: "Onboarding", ticket_type: "Request", priority: "Low", title: "New user", description: "Create account", internal_notes: "Check licences", travel_fee: "travel_15" },
+    { id: 2, name: "Blank", ticket_type: "Incident", priority: "Medium", title: "Blank one", description: "", internal_notes: "", travel_fee: "travel_none" },
+  ];
+  render(<NewTicketModal onCreate={onCreate} onCancel={() => {}} clients={clients} templates={templates} users={users} />);
+
+  fireEvent.click(screen.getByText("Onboarding"));
+  fireEvent.click(screen.getByText("Create Ticket"));
+
+  await waitFor(() => expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
+    title: "New user", description: "Create account", internalNotes: "Check licences", travelFee: "travel_15",
+  })));
+
+  // Another template must not inherit the first one's text.
+  fireEvent.click(screen.getByText("Blank"));
+  expect(screen.getByPlaceholderText("Optional — more detail than the title allows…")).toHaveValue("");
+});
+
 test("picking Remote auto-unchecks Needs Scheduling", async () => {
   const onCreate = vi.fn().mockResolvedValue();
   render(<NewTicketModal onCreate={onCreate} onCancel={() => {}} clients={clients} templates={[]} users={users} />);

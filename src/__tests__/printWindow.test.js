@@ -14,6 +14,12 @@ test("wraps fragments that have no <head>", () => {
   expect(out).toContain("<p>fragment</p>");
 });
 
+test("does not mistake <header> for <head>: the CSP must end up in the head", () => {
+  const out = prepareHtml("<body><header>Acme</header><p>hi</p></body>");
+  const doc = new DOMParser().parseFromString(out, "text/html");
+  expect(doc.head.querySelector('meta[http-equiv="Content-Security-Policy"]')).not.toBeNull();
+});
+
 test("returns null and does not throw when the popup is blocked", () => {
   URL.createObjectURL = vi.fn(() => "blob:x");
   URL.revokeObjectURL = vi.fn();

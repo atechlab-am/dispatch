@@ -688,7 +688,8 @@ def convert_lead_to_client(
     info, marks the lead converted, and logs the conversion on the lead's own
     activity timeline (leads have no separate audit trail)."""
     _require_enabled()
-    lead = db.query(Lead).filter(Lead.id == lead_id).first()
+    # Held until commit: two clicks can't both convert the same lead.
+    lead = db.query(Lead).filter(Lead.id == lead_id).with_for_update(of=Lead).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
     if lead.stage != LeadStage.won:

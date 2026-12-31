@@ -23,4 +23,6 @@ def client_ip(request: Request) -> str:
     return peer  # header missing/short: the request didn't come through the expected proxy chain
 
 
-limiter = Limiter(key_func=client_ip)
+# Count per endpoint, not per URL (slowapi's default): otherwise every new slug in /portal/slug/{slug}
+# starts a fresh count and guessing is never limited.
+limiter = Limiter(key_func=client_ip, key_style="endpoint")

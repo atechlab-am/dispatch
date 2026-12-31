@@ -81,6 +81,21 @@ test("dropping a ticket onto a time slot creates an appointment", async () => {
   expect(call.technician_id).toBe(1);
 });
 
+test("dragging an appointment to another time keeps its length", async () => {
+  const { listAppointments, updateAppointment } = await import("../api/appointments.js");
+  listAppointments.mockResolvedValueOnce([{ ...OUT_OF_HOURS_APPOINTMENT, start_at: todayAt(9), end_at: todayAt(12) }]);
+  render(<SchedulePage users={users} showToast={() => {}} />);
+  const card = await screen.findByText("After-hours emergency call");
+
+  fireEvent.dragStart(card.closest("[draggable]"));
+  const gridCells = Array.from(document.querySelectorAll("div")).filter((el) => el.style.minHeight === "40px");
+  fireEvent.drop(gridCells[14]);
+
+  await waitFor(() => expect(updateAppointment).toHaveBeenCalled());
+  const body = updateAppointment.mock.calls[0][1];
+  expect(new Date(body.end_at) - new Date(body.start_at)).toBe(3 * 3600000);
+});
+
 test("an appointment scheduled outside 7am-6pm still renders in the grid", async () => {
   const { listAppointments } = await import("../api/appointments.js");
   listAppointments.mockResolvedValueOnce([OUT_OF_HOURS_APPOINTMENT]);

@@ -144,6 +144,11 @@ export default function LeadModal({ lead, existingLeads, showToast, onClose, onS
   }
 
   async function handleConvert() {
+    // The client is made from the saved lead, and converting closes this window.
+    if (JSON.stringify([form, stage, lostReason]) !== opened.current) {
+      showToast?.("You have unsaved changes. Save them first.", "err");
+      return;
+    }
     if (!lead || !window.confirm("Convert this lead to a Client?")) return;
     setConverting(true);
     try {

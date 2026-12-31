@@ -94,6 +94,21 @@ def test_unauthenticated_cannot_list(client):
     assert r.status_code in (401, 403)
 
 
+def test_fired_ticket_notifies_the_assignee(client, admin_headers, tech_headers):
+    from app import database, tasks
+    from app.models.models import RecurringTicket
+
+    tech_id = client.get("/api/auth/me", headers=tech_headers).json()["id"]
+    r = client.post("/api/recurring", headers=admin_headers, json={**RECURRING_BASE, "assigned_to": tech_id})
+    with database.SessionLocal() as db:
+        row = db.get(RecurringTicket, r.json()["id"])
+        tasks._fire_recurring_ticket(db, row, datetime.now(timezone.utc))
+        ticket_id = row.last_ticket_id
+
+    notes = client.get("/api/notifications", headers=tech_headers).json()
+    assert any(n["ticket_id"] == ticket_id and n["kind"] == "assigned" for n in notes)
+
+
 def test_next_run_after_helper():
     from app.tasks import next_run_after
     base = datetime(2026, 1, 31, 12, 0, 0, tzinfo=timezone.utc)

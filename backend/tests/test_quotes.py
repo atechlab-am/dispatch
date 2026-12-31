@@ -283,6 +283,19 @@ def test_send_quote_marks_sent(client, admin_headers, monkeypatch):
     assert q.json()["status"] == "Sent"
 
 
+def test_send_quote_keeps_a_rejection_made_while_the_mail_went_out(client, admin_headers, monkeypatch):
+    qid = client.post("/api/quotes", headers=admin_headers, json=QUOTE_BASE).json()["id"]
+
+    def reject_during_send(to, subject, html):
+        r = client.patch(f"/api/quotes/{qid}/status", headers=admin_headers, json={"status": "Rejected"})
+        assert r.status_code == 200
+
+    monkeypatch.setattr("app.routers.quotes.mail._send", reject_during_send)
+    r = client.post(f"/api/quotes/{qid}/send", headers=admin_headers, json={"to": "client@example.com"})
+    assert r.status_code == 204
+    assert client.get(f"/api/quotes/{qid}", headers=admin_headers).json()["status"] == "Rejected"
+
+
 # ─── Toggle ────────────────────────────────────────────────────────────────
 
 def test_quotes_disabled_returns_503(client, admin_headers, monkeypatch):

@@ -75,6 +75,18 @@ test("Convert to Client button appears only for Won leads without a converted_cl
   await waitFor(() => expect(onConverted).toHaveBeenCalledWith(expect.objectContaining({ converted_client_id: 42 })));
 });
 
+test("Convert to Client waits until edits are saved, so they are not thrown away", async () => {
+  convertLeadToClient.mockClear();
+  const showToast = vi.fn();
+  render(<LeadModal lead={WON_LEAD} existingLeads={[]} showToast={showToast} onClose={() => {}} onSaved={() => {}} onConverted={() => {}} onDeleted={() => {}} />);
+
+  fireEvent.change(screen.getByDisplayValue("won@co.com"), { target: { value: "new@co.com" } });
+  fireEvent.click(await screen.findByText("Convert to Client"));
+
+  expect(showToast).toHaveBeenCalledWith(expect.stringContaining("unsaved"), "err");
+  expect(convertLeadToClient).not.toHaveBeenCalled();
+});
+
 test("Convert to Client button is hidden once a lead is already converted", async () => {
   render(<LeadModal lead={{ ...WON_LEAD, converted_client_id: 7 }} existingLeads={[]} showToast={() => {}} onClose={() => {}} onSaved={() => {}} onConverted={() => {}} onDeleted={() => {}} />);
 

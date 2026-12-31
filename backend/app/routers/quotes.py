@@ -321,7 +321,7 @@ def update_quote_status(
     q = _get_quote_locked(db, quote_id)
     allowed = _ALLOWED_TRANSITIONS.get(q.status, set())
     if body.status not in allowed:
-        raise HTTPException(status_code=400, detail=f"Cannot move quote from {q.status} to {body.status}")
+        raise HTTPException(status_code=400, detail=f"Cannot move quote from {q.status} to {body.status.value}")
     q.status = body.status
     q.updated_at = datetime.now(timezone.utc)
     if body.status == QuoteStatus.approved and not q.ticket_id:
@@ -623,6 +623,7 @@ def send_quote(
         mail._send(body.to, f"Quote {q.id} from {branding.company_name}", html)
     except mail.EmailError as e:
         raise HTTPException(status_code=e.status_code, detail=f"Quote not sent: {e}")
+    db.refresh(q, with_for_update={"of": Quote})   # it may have been approved or rejected while the mail went out
     if q.status == QuoteStatus.draft:
         q.status = QuoteStatus.sent
         q.updated_at = datetime.now(timezone.utc)

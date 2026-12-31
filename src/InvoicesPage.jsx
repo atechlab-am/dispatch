@@ -1029,6 +1029,10 @@ function RecurringInvoicesTab({ showToast, clients = [] }) {
       return;
     }
     if (lines.length === 0) { showToast("Add at least one line.", "err"); return; }
+    if (editing.auto_send && !editing.client_email) {
+      showToast("This client has no email address. Add one, or choose to save as Draft.", "err");
+      return;
+    }
     setSaving(true);
     try {
       const payload = { ...editing, lines };
@@ -1138,7 +1142,7 @@ function RecurringInvoicesTab({ showToast, clients = [] }) {
           <Btn small variant="secondary" onClick={addLine}>+ Add Line</Btn>
 
           <div style={{ marginTop: 20, display: "flex", gap: 10 }}>
-            <Btn onClick={handleSave} disabled={saving || !editing.name.trim() || !editing.client_email}>{saving ? "Saving…" : "Save"}</Btn>
+            <Btn onClick={handleSave} disabled={saving || !editing.name.trim() || !editing.client_name}>{saving ? "Saving…" : "Save"}</Btn>
             <Btn variant="ghost" onClick={() => setEditing(null)}>Cancel</Btn>
           </div>
         </div>

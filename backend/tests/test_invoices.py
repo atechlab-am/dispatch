@@ -271,6 +271,20 @@ def test_send_invoice_marks_sent(client, admin_headers, monkeypatch):
     assert r.json()["status"] == "Sent"
 
 
+def test_send_invoice_keeps_a_payment_made_while_the_mail_was_going_out(client, admin_headers, monkeypatch):
+    iid = client.post("/api/invoices", json=INVOICE_BASE, headers=admin_headers).json()["id"]
+
+    def pay_meanwhile(to, subject, html):
+        total = client.get(f"/api/invoices/{iid}", headers=admin_headers).json()["total"]
+        r = client.post(f"/api/invoices/{iid}/payments", json={"amount": total}, headers=admin_headers)
+        assert r.status_code == 201
+
+    monkeypatch.setattr("app.routers.invoices.mail._send", pay_meanwhile)
+    r = client.post(f"/api/invoices/{iid}/send", json={"to": "x@x.com", "message": ""}, headers=admin_headers)
+    assert r.status_code == 204
+    assert client.get(f"/api/invoices/{iid}", headers=admin_headers).json()["status"] == "Paid"
+
+
 def test_send_invoice_email_escapes_user_supplied_fields(client, admin_headers, monkeypatch):
     sent = {}
     monkeypatch.setattr("app.routers.invoices.mail._send", lambda to, subject, html: sent.update(html=html))

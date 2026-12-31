@@ -118,6 +118,7 @@ export function QuoteEditor({ quote, clients = [], materials = [], onSave, onCan
   const [form, setForm] = useState(() => {
     if (!quote) return emptyQuote();
     return {
+      ticket_id: quote.ticket_id ?? null,   // no field for it, but a save that leaves it out drops the link
       client_id: quote.client_id ?? null,
       client_name: quote.client_name,
       client_email: quote.client_email,

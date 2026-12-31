@@ -360,3 +360,26 @@ test("a recurring line with an amount but no text is refused, not dropped", asyn
   expect(showToast).toHaveBeenCalledWith("Every line with an amount needs a description.", "err");
   expect(createRecurringInvoice).not.toHaveBeenCalled();
 });
+
+test("a draft-only recurring invoice can be saved for a client without an email; auto-send cannot", async () => {
+  const showToast = vi.fn();
+  createRecurringInvoice.mockReset();
+  createRecurringInvoice.mockResolvedValue({});
+  const { listClients } = await import("../api/clients.js");
+  listClients.mockResolvedValue([{ id: 1, name: "Acme", email: "", address: "" }]);
+  render(<MemoryRouter><InvoicesPage showToast={showToast} /></MemoryRouter>);
+  fireEvent.click(screen.getByText("Recurring"));
+  fireEvent.click(await screen.findByText("+ New Schedule"));
+  fireEvent.change(screen.getByPlaceholderText("e.g. Acme Monthly Retainer"), { target: { value: "Retainer" } });
+  fireEvent.change(screen.getByDisplayValue("— Select client —"), { target: { value: "1" } });
+  fireEvent.change(screen.getByPlaceholderText("Description"), { target: { value: "Support" } });
+
+  fireEvent.change(screen.getByDisplayValue("No — save as Draft"), { target: { value: "true" } });
+  fireEvent.click(screen.getByText("Save"));
+  expect(showToast).toHaveBeenCalledWith(expect.stringMatching(/no email address/), "err");
+  expect(createRecurringInvoice).not.toHaveBeenCalled();
+
+  fireEvent.change(screen.getByDisplayValue("Yes — email immediately"), { target: { value: "false" } });
+  fireEvent.click(screen.getByText("Save"));
+  await waitFor(() => expect(createRecurringInvoice).toHaveBeenCalledTimes(1));
+});

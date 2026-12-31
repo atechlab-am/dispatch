@@ -26,7 +26,8 @@ from fastapi.testclient import TestClient
 # Patch the module-level engine before main.py imports it so lifespan uses the test DB
 import app.database as _db_module
 
-TEST_ENGINE = create_engine(TEST_DB_URL, **({} if PG_URL else {"connect_args": {"check_same_thread": False}}))
+TEST_ENGINE = create_engine(TEST_DB_URL, **(_db_module.engine_options(TEST_DB_URL) if PG_URL
+                                            else {"connect_args": {"check_same_thread": False}}))
 _db_module.engine = TEST_ENGINE
 _db_module.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=TEST_ENGINE)
 

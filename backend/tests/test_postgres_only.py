@@ -297,6 +297,21 @@ def test_0058_keeps_pauses_and_first_answers(scratch_db):
     assert str(two.sla_paused_at)[:10] == "2026-03-01" and two.sla_breach_notified_at
 
 
+def test_times_are_stored_as_utc_when_the_server_runs_on_local_time(scratch_db):
+    from datetime import datetime, timezone
+    from app.database import engine_options
+    setup = sa.create_engine(scratch_db, isolation_level="AUTOCOMMIT")
+    with setup.connect() as c:
+        c.execute(sa.text(f'ALTER DATABASE "{make_url(scratch_db).database}" SET timezone = \'America/Toronto\''))
+    setup.dispose()
+    engine = sa.create_engine(scratch_db, **engine_options(scratch_db))
+    noon = datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc)
+    with engine.connect() as c:   # the cast is what writing into a DateTime column does
+        stored = c.scalar(sa.text("SELECT CAST(CAST(:t AS timestamptz) AS timestamp)"), {"t": noon})
+    engine.dispose()
+    assert stored == datetime(2026, 1, 15, 12, 0)
+
+
 def test_two_people_convert_one_quote_into_one_invoice(client, admin_headers):
     q = client.post("/api/quotes", json={"client_name": "Race", "lines": [{"description": "x", "unit_price": 10}]}, headers=admin_headers).json()
     for status in ("Sent", "Approved"):
@@ -312,6 +327,13 @@ def test_simultaneous_part_payments_settle_the_invoice(client, admin_headers):
                                             headers=admin_headers).status_code)
     assert codes == [201] * 4
     assert client.get(f"/api/invoices/{inv['id']}", headers=admin_headers).json()["status"] == "Paid"
+
+
+def test_two_people_convert_one_lead_into_one_client(client, admin_headers):
+    lead = client.post("/api/leads", json={"business_name": "Race Lead"}, headers=admin_headers).json()
+    client.post(f"/api/leads/{lead['id']}/stage", json={"stage": "won"}, headers=admin_headers)
+    codes = _at_once(6, lambda: client.post(f"/api/leads/{lead['id']}/convert", headers=admin_headers).status_code)
+    assert sorted(codes) == [201] + [400] * 5
 
 
 def _at_once(n, fn):

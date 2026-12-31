@@ -238,10 +238,10 @@ def technician_report(
         if not ticket:
             continue
         uid_for_log = ticket.assigned_to or ticket.created_by
-        if uid_for_log:
-            row = tech_map.setdefault(uid_for_log, {"technician_name": users.get(uid_for_log, "Unknown"), "tickets_resolved": 0, "total_hours": 0.0, "total_labour": 0.0})
-            row["total_hours"] += float(h.hours)
-            row["total_labour"] += float(h.hours) * float(h.rate)
+        # None (emailed ticket, never assigned) is the "Unknown" row that already counts the ticket
+        row = tech_map.setdefault(uid_for_log, {"technician_name": users.get(uid_for_log, "Unknown"), "tickets_resolved": 0, "total_hours": 0.0, "total_labour": 0.0})
+        row["total_hours"] += float(h.hours)
+        row["total_labour"] += float(h.hours) * float(h.rate)
 
     rows = sorted([TechRow(**v) for v in tech_map.values()], key=lambda r: -r.tickets_resolved)
     return TechnicianReport(rows=rows)

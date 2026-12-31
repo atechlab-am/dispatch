@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import smbclient
 
@@ -98,8 +98,9 @@ def _db_connection_parts() -> dict:
     pieces pg_dump/pg_restore need. Never logged — contains the password."""
     parsed = urlparse(config.DATABASE_URL)
     return {
-        "user": parsed.username or "",
-        "password": parsed.password or "",
+        # Percent-decoded, as SQLAlchemy does for the app's own connection.
+        "user": unquote(parsed.username or ""),
+        "password": unquote(parsed.password or ""),
         "host": parsed.hostname or "",
         "port": str(parsed.port or 5432),
         "dbname": (parsed.path or "/").lstrip("/"),

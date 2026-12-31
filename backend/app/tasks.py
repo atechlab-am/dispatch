@@ -140,6 +140,7 @@ def _fire_recurring_ticket(db, r, now):
     from .models.models import Ticket
     from .routers.tickets import _make_ticket_id, _sla_deadlines, _client_sla_tier
     from .audit import write_audit
+    from .notifications import create_notification
 
     ticket_id = _make_ticket_id(db)
     tier = _client_sla_tier(db, r.client_id)
@@ -167,6 +168,9 @@ def _fire_recurring_ticket(db, r, now):
     db.add(ticket)
     db.flush()
     write_audit(db, ticket_id=ticket_id, actor_id=None, actor_label="System (recurring)", action="created")
+    if r.assigned_to:
+        create_notification(db, user_id=r.assigned_to, ticket_id=ticket_id, kind="assigned",
+                            message=f"You were assigned ticket {ticket_id}: {r.title}")
 
     r.last_ticket_id = ticket_id
     plan_next_run(r, now)

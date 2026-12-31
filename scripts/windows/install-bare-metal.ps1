@@ -328,6 +328,13 @@ server {
     root $distPathForward;
     index index.html;
 
+    # Security headers, the same as nginx.conf sends on Docker installs.
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
+
     client_max_body_size 25m;
 
     gzip on;
@@ -355,6 +362,13 @@ server {
     server_name _;
     root $distPathForward;
     index portal.html;
+
+    # Security headers, the same as nginx.portal.conf sends on Docker installs.
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
 
     client_max_body_size 1m;
 
@@ -390,7 +404,9 @@ server {
     }
 
     location /api/inbound-email/ {
-        proxy_pass         http://127.0.0.1:8000/api/inbound-email/;
+        # Mail arrives with its attachments inside the request; allow what the backend accepts (2 MB).
+        client_max_body_size 2m;
+        proxy_pass        http://127.0.0.1:8000/api/inbound-email/;
         proxy_http_version 1.1;
         proxy_set_header   Host `$host;
         proxy_set_header   X-Real-IP `$remote_addr;

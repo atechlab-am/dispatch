@@ -100,9 +100,11 @@ export default function SchedulePage({ users = [], showToast }) {
 
     try {
       if (dragging.rescheduling) {
+        // Moving keeps the length (the API allows other lengths than the one hour a new drop gets).
+        const length = new Date(dragging.end_at) - new Date(dragging.start_at);
         await updateAppointment(dragging.id, {
           ticket_id: dragging.ticket_id, lead_id: dragging.lead_id, technician_id: technicianId,
-          start_at: start.toISOString(), end_at: end.toISOString(), notes: dragging.notes || "",
+          start_at: start.toISOString(), end_at: new Date(start.getTime() + length).toISOString(), notes: dragging.notes || "",
         });
       } else if (dragging.isLead) {
         await createAppointment({

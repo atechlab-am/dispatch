@@ -109,3 +109,9 @@ def test_setup_complete_is_limited(client_no_seed):
 def test_portal_slug_lookup_is_limited(client):
     codes = [client.get("/api/portal/slug/does-not-exist").status_code for _ in range(61)]
     assert codes[0] == 404 and codes[-1] == 429
+
+
+def test_guessing_different_portal_slugs_shares_one_limit(client):
+    limiter.reset()
+    codes = [client.get(f"/api/portal/slug/guess-{i}").status_code for i in range(61)]
+    assert codes[0] == 404 and codes[-1] == 429

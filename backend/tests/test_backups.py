@@ -223,6 +223,12 @@ def test_db_connection_parts_parses_database_url(monkeypatch):
     assert parts == {"user": "dispatch", "password": "secret", "host": "postgres", "port": "5432", "dbname": "dispatch"}
 
 
+def test_db_connection_parts_decodes_an_encoded_password(monkeypatch):
+    """A password with # or / must be percent-encoded in the URL; pg_dump needs the real one."""
+    monkeypatch.setattr(config, "DATABASE_URL", "postgresql://dispatch:p%23ss%2Fw%40rd@postgres:5432/dispatch")
+    assert backup_module._db_connection_parts()["password"] == "p#ss/w@rd"
+
+
 def test_nas_username_includes_domain_when_set(monkeypatch):
     monkeypatch.setattr(config, "BACKUP_NAS_USERNAME", "svc-backup")
     monkeypatch.setattr(config, "BACKUP_NAS_DOMAIN", "CORP")
