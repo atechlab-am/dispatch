@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.77.2] — 2026-12-30
+
+No database changes.
+
+### Security — please read before you update
+
+- **Dispatch no longer starts with a `SECRET_KEY` copied from `.env.example` or `.env.demo`.** Those values are public,
+  and whoever knows the key can sign in as any user. Installs made with the install scripts have their own random key
+  and are not affected. Compare yours before you update:
+
+  ```bash
+  grep '^SECRET_KEY=' .env | cut -d= -f2- | tr -d '\r\n' | sha256sum
+  ```
+
+  If the result starts with `09d9e3ac116e`, `b7560d2c677f` or `e3a585830240`, replace the key **first**:
+  1. Make a new one with `openssl rand -hex 32` and set it as `SECRET_KEY` in `.env`.
+  2. If anyone uses two-factor sign-in (2FA), add the **old** value to `TOTP_ENCRYPTION_KEY_OLD` in `.env`. Without this
+     they have to set up 2FA again.
+  3. Run `docker compose up -d`.
+
+  Details: `docs/operations.md`, "Replacing SECRET_KEY". No data is lost if Dispatch refuses to start: the check runs before
+  anything in the database changes, and it starts again once the key is replaced.
+
+### Changed
+
+- `.env.example` and `.env.demo` no longer contain a key or a database password. The install scripts fill in random values
+  when either is empty in an existing `.env`; values that are set are never changed
+- An existing install that still has the old example database password keeps working. The database is not reachable from
+  outside the containers
+- The update scripts check the key with the new version before they stop the running one
+- Examples in the documentation and on the API Keys page use neutral addresses
+
 ## [1.77.1] — 2026-12-30
 
 No database changes.

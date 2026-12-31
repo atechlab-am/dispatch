@@ -32,6 +32,7 @@ If you'd rather set things up by hand instead of using the installer above:
 
 ```bash
 cp .env.demo .env
+# fill in SECRET_KEY (openssl rand -hex 32) and POSTGRES_PASSWORD (openssl rand -hex 20) in .env, then:
 docker compose up -d --build
 ```
 
@@ -40,7 +41,7 @@ docker compose down      # stop (database preserved)
 docker compose down -v   # stop + wipe database
 ```
 
-`.env.demo` uses fixed, publicly-known placeholder secrets — fine for local evaluation, **not** for anything reachable outside your machine. Use the installer above (or copy `.env.example` and fill in your own `SECRET_KEY`/`POSTGRES_PASSWORD`) for a real deployment.
+Both are empty in `.env.demo` and `.env.example` on purpose, and Dispatch does not start without them: these files are public, so a key in them would be known to everyone. To have them filled in for you, run `./scripts/linux/install.sh` (Windows: `.\scripts\windows\install.ps1`) after the `cp` instead; it also starts Dispatch.
 
 ## Update (existing install)
 

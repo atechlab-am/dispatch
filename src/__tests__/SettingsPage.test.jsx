@@ -569,7 +569,7 @@ describe("SettingsPage — Materials tab categories & bulk edit", () => {
 
 describe("SettingsPage — API Keys tab", () => {
   const key = {
-    id: 7, name: "report script", prefix: "dsp_AbCdEfGh", scope: "read", allowed_ips: ["10.10.0.21/32"],
+    id: 7, name: "report script", prefix: "dsp_AbCdEfGh", scope: "read", allowed_ips: ["192.0.2.21/32"],
     status: "active", expires_at: "2027-03-20T00:00:00Z", created_at: "2026-12-20T00:00:00Z",
     last_used_at: null, last_used_ip: null, revoked_at: null, user_id: 2, user_name: "Tech",
   };
@@ -588,7 +588,7 @@ describe("SettingsPage — API Keys tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "API Keys" }));
     expect(await screen.findByText("report script")).toBeInTheDocument();
     expect(screen.getByText("dsp_AbCdEfGh…")).toBeInTheDocument();
-    expect(screen.getByText(/10\.10\.0\.21\/32/)).toBeInTheDocument();
+    expect(screen.getByText(/192\.0\.2\.21\/32/)).toBeInTheDocument();
     expect(listApiKeys).toHaveBeenCalledWith(false);
     expect(screen.queryByText("All users")).toBeNull();   // admin-only toggle
   });
@@ -616,10 +616,10 @@ describe("SettingsPage — API Keys tab", () => {
     fireEvent.change(screen.getByPlaceholderText(/nightly report script/), { target: { value: "sync" } });
     fireEvent.click(screen.getByDisplayValue("write"));
     fireEvent.change(screen.getByLabelText("Expires after"), { target: { value: "30" } });
-    fireEvent.change(screen.getByPlaceholderText(/leave empty for any address/), { target: { value: "10.10.0.21, 10.10.0.0/24" } });
+    fireEvent.change(screen.getByPlaceholderText(/leave empty for any address/), { target: { value: "192.0.2.21, 192.0.2.0/24" } });
     fireEvent.click(screen.getByText("Create Key"));
     await waitFor(() => expect(createApiKey).toHaveBeenCalledWith({
-      name: "sync", scope: "write", expires_in_days: 30, allowed_ips: ["10.10.0.21", "10.10.0.0/24"],
+      name: "sync", scope: "write", expires_in_days: 30, allowed_ips: ["192.0.2.21", "192.0.2.0/24"],
     }));
   });
 

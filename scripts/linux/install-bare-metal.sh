@@ -184,6 +184,20 @@ fi
 echo
 echo "==> Step 5/9: Configuring .env..."
 
+random_hex() { openssl rand -hex "$1" 2>/dev/null || head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+
+# Gives an empty or missing setting in .env a value. A setting that has a value is never changed.
+fill_if_empty() {
+  if grep -qE "^$1=[[:space:]]*[^[:space:]]" .env; then return 0; fi
+  local tmp; tmp="$(mktemp)"
+  grep -vE "^$1=[[:space:]]*$" .env > "$tmp" || true
+  printf '%s=%s\n' "$1" "$2" >> "$tmp"
+  cat "$tmp" > .env
+  rm -f "$tmp"
+  chmod 600 .env
+  echo "    $1 was empty in .env — filled in a random value."
+}
+
 if [ -f .env ]; then
   if ! grep -q '^DATABASE_URL=' .env; then
     echo "ERROR: .env already exists here, but has no DATABASE_URL — it looks like a"
@@ -194,7 +208,8 @@ if [ -f .env ]; then
     echo "       or add a correct DATABASE_URL line to it manually — see .env.example."
     exit 1
   fi
-  echo "    .env already exists — leaving it untouched."
+  echo "    .env already exists — keeping its settings."
+  fill_if_empty SECRET_KEY "$(random_hex 32)"
 else
   if [ "$DB_ALREADY_PROVISIONED" -eq 1 ]; then
     echo "ERROR: Postgres role '${DB_USER}' already existed, but no .env was found here,"
@@ -203,7 +218,7 @@ else
     echo "       correct DATABASE_URL (see .env.example)."
     exit 1
   fi
-  SECRET_KEY=$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  SECRET_KEY=$(random_hex 32)
 
   cat > .env << EOF
 DATABASE_URL=postgresql://${DB_USER}:${DB_PASSWORD}@localhost:5432/${DB_NAME}

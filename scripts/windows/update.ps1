@@ -37,6 +37,10 @@ Write-Host "==> Rebuilding images (no cache; the app stays up meanwhile)..."
 docker compose build --no-cache
 if ($LASTEXITCODE -ne 0) { throw "docker compose build failed. The app is still running on the version it had." }
 
+Write-Host "==> Checking SECRET_KEY with the new version (the app stays up meanwhile)..."
+docker compose run --rm --no-deps -T --entrypoint python3 backend -m app.secret_key_check
+if ($LASTEXITCODE -ne 0) { throw "The new version would not start with this .env (see above). The app is still running on the version it had." }
+
 Write-Host "==> Stopping containers (volumes preserved)..."
 docker compose down
 

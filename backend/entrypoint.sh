@@ -10,6 +10,8 @@ if [ "$(id -u)" = "0" ]; then
 fi
 
 mkdir -p /app/uploads/documents
+# Before the migrations: a refused start must not have changed the database.
+python3 -m app.secret_key_check
 python3 -m alembic upgrade head
 exec gunicorn app.main:app \
     -k uvicorn.workers.UvicornWorker \

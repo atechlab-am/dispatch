@@ -1380,7 +1380,7 @@ function ApiKeysTab({ isAdmin, showToast }) {
         </div>
         <div style={{ marginBottom: 20 }}>
           <FieldLabel>Allowed IP addresses (optional)</FieldLabel>
-          <input style={inp} value={form.allowed_ips} onChange={e => setForm(p => ({ ...p, allowed_ips: e.target.value }))} placeholder="e.g. 10.10.0.21, 10.10.0.0/24 — leave empty for any address" />
+          <input style={inp} value={form.allowed_ips} onChange={e => setForm(p => ({ ...p, allowed_ips: e.target.value }))} placeholder="e.g. 192.0.2.21, 192.0.2.0/24 — leave empty for any address" />
         </div>
         <div style={{ display: "flex", gap: 10 }}>
           <Btn onClick={handleCreate} disabled={saving || !form.name.trim()}>{saving ? "Creating…" : "Create Key"}</Btn>

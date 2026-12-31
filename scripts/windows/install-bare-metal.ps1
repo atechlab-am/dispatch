@@ -219,22 +219,35 @@ Remove-Item Env:\PGPASSWORD
 Write-Host ""
 Write-Host "==> Step 5/9: Configuring .env..."
 
+function New-RandomHex2([int]$bytes) {
+    $buffer = New-Object byte[] $bytes
+    $rng = [System.Security.Cryptography.RNGCryptoServiceProvider]::Create()
+    $rng.GetBytes($buffer)
+    -join ($buffer | ForEach-Object { $_.ToString("x2") })
+}
+
+# Gives an empty or missing setting in .env a value. A setting that has a value is never changed.
+# .NET file calls, because Windows PowerShell 5.1's Get-Content/Set-Content damage UTF-8 text.
+function Set-IfEmpty([string]$path, [string]$name, [string]$value) {
+    $text = [System.IO.File]::ReadAllText($path)
+    if ($text -match "(?m)^$name=[ \t]*[^\s]") { return }
+    $text = [regex]::Replace($text, "(?m)^$name=[ \t]*\r?(\n|\z)", "")
+    if ($text -and -not $text.EndsWith("`n")) { $text += "`n" }
+    [System.IO.File]::WriteAllText($path, $text + "$name=$value`n")
+    Write-Host "    $name was empty in .env — filled in a random value."
+}
+
 $envPath = Join-Path $repoDir ".env"
 if (Test-Path $envPath) {
     $existingEnvContent = Get-Content $envPath -Raw
     if ($existingEnvContent -notmatch '(?m)^DATABASE_URL=') {
         throw ".env already exists here, but has no DATABASE_URL — it looks like a Docker-flavored .env (POSTGRES_DB/POSTGRES_USER/POSTGRES_PASSWORD, consumed by docker-compose.yml) rather than the DATABASE_URL this bare-metal install needs directly. Rename or remove the existing .env (back it up first if it's from a real Docker install!) and re-run, or add a correct DATABASE_URL line to it manually — see .env.example."
     }
-    Write-Host "    .env already exists — leaving it untouched."
+    Write-Host "    .env already exists — keeping its settings."
+    Set-IfEmpty $envPath "SECRET_KEY" (New-RandomHex2 32)
 } else {
     if ($dbAlreadyProvisioned) {
         throw "Postgres role '$dbUser' already existed, but no .env was found here, so this script doesn't know its password. Either drop the existing role and re-run, or create .env manually (see .env.example)."
-    }
-    function New-RandomHex2([int]$bytes) {
-        $buffer = New-Object byte[] $bytes
-        $rng = [System.Security.Cryptography.RNGCryptoServiceProvider]::Create()
-        $rng.GetBytes($buffer)
-        -join ($buffer | ForEach-Object { $_.ToString("x2") })
     }
     $secretKey = New-RandomHex2 32
 

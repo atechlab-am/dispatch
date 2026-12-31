@@ -14,7 +14,7 @@
     This is for a brand-new install only. If Dispatch is already running and
     you want to update it to the latest code, use scripts\windows\update.ps1
     instead — running this script again against an existing install will NOT
-    overwrite an existing .env (it's left untouched if already present).
+    overwrite an existing .env (only an empty SECRET_KEY or POSTGRES_PASSWORD in it is filled in).
 
 .PARAMETER InstallDir
     Where to clone/install. Defaults to .\dispatch in the current directory.
@@ -105,21 +105,34 @@ Write-Host "    Working directory: $repoDir"
 Write-Host ""
 Write-Host "==> Step 3/4: Configuring .env..."
 
+function New-RandomHex([int]$bytes) {
+    # Uses RNGCryptoServiceProvider rather than the newer
+    # RandomNumberGenerator.Fill() static method, since the latter needs
+    # .NET 6+ / PowerShell 7+ and this script also needs to work on the
+    # Windows PowerShell 5.1 that ships by default on many machines.
+    $buffer = New-Object byte[] $bytes
+    $rng = [System.Security.Cryptography.RNGCryptoServiceProvider]::Create()
+    $rng.GetBytes($buffer)
+    -join ($buffer | ForEach-Object { $_.ToString("x2") })
+}
+
+# Gives an empty or missing setting in .env a value. A setting that has a value is never changed.
+# .NET file calls, because Windows PowerShell 5.1's Get-Content/Set-Content damage UTF-8 text.
+function Set-IfEmpty([string]$path, [string]$name, [string]$value) {
+    $text = [System.IO.File]::ReadAllText($path)
+    if ($text -match "(?m)^$name=[ \t]*[^\s]") { return }
+    $text = [regex]::Replace($text, "(?m)^$name=[ \t]*\r?(\n|\z)", "")
+    if ($text -and -not $text.EndsWith("`n")) { $text += "`n" }
+    [System.IO.File]::WriteAllText($path, $text + "$name=$value`n")
+    Write-Host "    $name was empty in .env — filled in a random value."
+}
+
 $envPath = Join-Path $repoDir ".env"
 if (Test-Path $envPath) {
-    Write-Host "    .env already exists — leaving it untouched."
+    Write-Host "    .env already exists — keeping its settings."
+    Set-IfEmpty $envPath "POSTGRES_PASSWORD" (New-RandomHex 20)
+    Set-IfEmpty $envPath "SECRET_KEY" (New-RandomHex 32)
 } else {
-    function New-RandomHex([int]$bytes) {
-        # Uses RNGCryptoServiceProvider rather than the newer
-        # RandomNumberGenerator.Fill() static method, since the latter needs
-        # .NET 6+ / PowerShell 7+ and this script also needs to work on the
-        # Windows PowerShell 5.1 that ships by default on many machines.
-        $buffer = New-Object byte[] $bytes
-        $rng = [System.Security.Cryptography.RNGCryptoServiceProvider]::Create()
-        $rng.GetBytes($buffer)
-        -join ($buffer | ForEach-Object { $_.ToString("x2") })
-    }
-
     $secretKey = New-RandomHex 32
     $postgresPassword = New-RandomHex 20
 

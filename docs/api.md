@@ -27,7 +27,7 @@ In **Settings → API Keys**, choose **+ New Key** and give it:
 - a **name** saying what uses it ("nightly report", "Claude agent"),
 - a **scope** (below),
 - an **expiry** (30, 90, 180 or 365 days; every key expires),
-- optionally, **allowed IP addresses** (single addresses or CIDR ranges such as `10.10.0.0/24`).
+- optionally, **allowed IP addresses** (single addresses or CIDR ranges such as `192.0.2.0/24`).
 
 The key (`dsp_...`) is shown **once**. Dispatch keeps only a hash of it, so a lost key can't be recovered:
 revoke it and make a new one.

@@ -13,7 +13,7 @@
 # This is for a brand-new install only. If Dispatch is already running and you
 # want to update it to the latest code, use scripts/linux/update.sh instead —
 # running this script again against an existing install will NOT overwrite an
-# existing .env (it's left untouched if already present).
+# existing .env (only an empty SECRET_KEY or POSTGRES_PASSWORD in it is filled in).
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/atechsolutionsqc/dispatch/main/scripts/linux/install.sh | bash
@@ -92,11 +92,27 @@ echo "    Working directory: ${REPO_DIR}"
 echo
 echo "==> Step 3/4: Configuring .env..."
 
+random_hex() { openssl rand -hex "$1" 2>/dev/null || head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+
+# Gives an empty or missing setting in .env a value. A setting that has a value is never changed.
+fill_if_empty() {
+  if grep -qE "^$1=[[:space:]]*[^[:space:]]" .env; then return 0; fi
+  local tmp; tmp="$(mktemp)"
+  grep -vE "^$1=[[:space:]]*$" .env > "$tmp" || true
+  printf '%s=%s\n' "$1" "$2" >> "$tmp"
+  cat "$tmp" > .env
+  rm -f "$tmp"
+  chmod 600 .env
+  echo "    $1 was empty in .env — filled in a random value."
+}
+
 if [ -f .env ]; then
-  echo "    .env already exists — leaving it untouched."
+  echo "    .env already exists — keeping its settings."
+  fill_if_empty POSTGRES_PASSWORD "$(random_hex 20)"
+  fill_if_empty SECRET_KEY "$(random_hex 32)"
 else
-  SECRET_KEY=$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
-  POSTGRES_PASSWORD=$(openssl rand -hex 20 2>/dev/null || head -c 20 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  SECRET_KEY=$(random_hex 32)
+  POSTGRES_PASSWORD=$(random_hex 20)
 
   cat > .env << EOF
 POSTGRES_DB=dispatch

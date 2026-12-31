@@ -81,11 +81,35 @@ docker compose logs -f --tail 200 backend         # last 200 lines, no follow
 No external log aggregation by default — logs live in each container's stdout/stderr, subject
 to Docker's own log rotation settings.
 
+## Replacing SECRET_KEY
+
+`SECRET_KEY` in `.env` signs every sign-in token: whoever knows it can sign in as any user. Until 1.77.1,
+`.env.example` and `.env.demo` contained a ready-to-use value. Those values are public, and since 1.77.2 Dispatch
+refuses to start with one of them. The steps are the same for any other key you want to replace.
+
+1. Copy `.env` to a safe place.
+2. Make a new key: `openssl rand -hex 32`.
+3. In `.env`, set `SECRET_KEY` to the new key.
+4. Only if anyone uses two-factor sign-in (2FA): add the **old** `SECRET_KEY` value to `TOTP_ENCRYPTION_KEY_OLD`
+   (comma-separated if it already has a value). Do this even if `TOTP_ENCRYPTION_KEY` is set, because an account
+   that has not signed in with 2FA since then may still depend on the old key.
+5. Load the new settings: `docker compose up -d` (bare metal: restart the backend service).
+
+The old value in step 4 is only used to read stored 2FA secrets, never to accept a sign-in, so a public example value
+is allowed there. Each secret is encrypted again, with the current key, the next time that user signs in with 2FA.
+Once all of them have, remove the old value from `TOTP_ENCRYPTION_KEY_OLD`. Without step 4 those users have to set up 2FA
+again; if that already happened, adding the old value repairs it.
+
+Tokens signed with the old key stop working at once. API keys, passwords, the database and uploads don't depend on
+`SECRET_KEY`. If the old key was a public example value and other people could reach the app, also check Settings for
+users and API keys you don't know.
+
 ## Common failure modes
 
 **Backend stuck `unhealthy` / restarting**
 - `docker compose logs backend` — almost always a startup-time error: bad `DATABASE_URL`,
-  missing `SECRET_KEY`, or a failed migration.
+  missing `SECRET_KEY`, a `SECRET_KEY` that is a public example value (see
+  [Replacing SECRET_KEY](#replacing-secret_key)), or a failed migration.
 - Confirm `postgres` is `healthy` first (`docker compose ps`) — the backend won't even start
   its own healthcheck loop meaningfully if Postgres isn't reachable.
 

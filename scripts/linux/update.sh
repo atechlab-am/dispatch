@@ -30,6 +30,12 @@ if ! docker compose build --no-cache; then
   exit 1
 fi
 
+echo "==> Checking SECRET_KEY with the new version (the app stays up meanwhile)..."
+if ! docker compose run --rm --no-deps -T --entrypoint python3 backend -m app.secret_key_check < /dev/null; then
+  echo "ERROR: the new version would not start with this .env (see above). The app is still running on the version it had."
+  exit 1
+fi
+
 echo "==> Stopping containers (volumes preserved)..."
 docker compose down
 

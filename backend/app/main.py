@@ -17,6 +17,7 @@ from .routers import auth, tickets, users, setup, clients, invoices, dashboard, 
 from .tasks import recurring_ticket_loop, recurring_invoice_loop, sla_escalation_loop, backup_loop, fail_orphaned_backup_runs
 from . import config
 from .apikeys import RequestContextMiddleware
+from .secret_key_check import validate_secret_key
 from .security import get_current_user
 
 
@@ -45,13 +46,7 @@ logger = logging.getLogger(__name__)
 
 
 def _validate_secret_key():
-    key = config.SECRET_KEY or ""
-    placeholders = {"changeme", "secret", "your-secret-key", "change-this"}
-    if not key or len(key) < 32 or key.lower() in placeholders:
-        raise RuntimeError(
-            "SECRET_KEY is missing, too short, or is a placeholder. "
-            "Generate one with: openssl rand -hex 32"
-        )
+    validate_secret_key(config.SECRET_KEY)
 
 
 async def _purge_expired_tokens_loop():

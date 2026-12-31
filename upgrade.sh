@@ -123,14 +123,24 @@ done
 
 # The app keeps running while the new images are built: a failed build then costs no downtime.
 echo "==> Rebuilding images (no cache; the app stays up meanwhile)..."
-if ! $DC build --no-cache; then
-  # Some images may already be new. Put the old ones back, so a later restart can't mix versions.
+# Some images may already be new. Put the old ones back, so a later restart can't mix versions.
+restore_images() {
   for img in "${IMAGES[@]}"; do
     if docker image inspect "${img}:previous" > /dev/null 2>&1; then
       docker tag "${img}:previous" "${img}:latest"
     fi
   done
+}
+if ! $DC build --no-cache; then
+  restore_images
   echo "ERROR: the build failed. The app is still running on the version it had. Fix the problem and run this again."
+  exit 1
+fi
+
+echo "==> Checking SECRET_KEY with the new version (the app stays up meanwhile)..."
+if ! $DC run --rm --no-deps -T --entrypoint python3 backend -m app.secret_key_check < /dev/null; then
+  restore_images
+  echo "ERROR: the new version would not start with this .env (see above). The app is still running on the version it had."
   exit 1
 fi
 

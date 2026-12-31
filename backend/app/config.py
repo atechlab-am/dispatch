@@ -111,7 +111,8 @@ API_KEY_MAX_PER_USER: int = max(1, int(os.environ.get("API_KEY_MAX_PER_USER", "1
 API_KEY_RATE_LIMIT: str = os.environ.get("API_KEY_RATE_LIMIT", "300/minute").strip() or "300/minute"
 
 # Key that encrypts stored TOTP secrets. Optional: when unset it is derived from SECRET_KEY, as before, so
-# rotating SECRET_KEY would force every user to re-enroll. Set it to keep that independent. To rotate it, put
+# replacing SECRET_KEY needs its old value in TOTP_ENCRYPTION_KEY_OLD, or every user has to re-enroll
+# (docs/operations.md, "Replacing SECRET_KEY"). Set it to keep that independent. To rotate it, put
 # the current value in TOTP_ENCRYPTION_KEY_OLD (comma-separated for several) and the new one in
 # TOTP_ENCRYPTION_KEY; secrets are re-encrypted with the new key as each user next passes a 2FA check, after
 # which the old value can be removed.

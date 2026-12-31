@@ -86,8 +86,8 @@ def test_create_validation(client, admin_headers):
 
 
 def test_allowed_ips_are_normalised(client, admin_headers):
-    k = _create(client, admin_headers, allowed_ips=["10.10.0.21", "10.10.0.0/24", " 10.10.0.21 "])
-    assert k["allowed_ips"] == ["10.10.0.21/32", "10.10.0.0/24"]
+    k = _create(client, admin_headers, allowed_ips=["192.0.2.21", "192.0.2.0/24", " 192.0.2.21 "])
+    assert k["allowed_ips"] == ["192.0.2.21/32", "192.0.2.0/24"]
 
 
 def test_active_key_limit(client, monkeypatch):
@@ -249,13 +249,13 @@ def test_users_list_readable_by_admin_key(client, admin_headers):
 
 def test_ip_allow_list(client, admin_headers, monkeypatch):
     monkeypatch.setattr(config, "TRUSTED_PROXY_COUNT", 1)
-    k = _create(client, admin_headers, allowed_ips=["10.10.0.0/24"])
-    ok = client.get("/api/tickets", headers={**_bearer(k["key"]), "X-Forwarded-For": "10.10.0.21"})
+    k = _create(client, admin_headers, allowed_ips=["192.0.2.0/24"])
+    ok = client.get("/api/tickets", headers={**_bearer(k["key"]), "X-Forwarded-For": "192.0.2.21"})
     assert ok.status_code == 200
-    bad = client.get("/api/tickets", headers={**_bearer(k["key"]), "X-Forwarded-For": "192.0.2.7"})
+    bad = client.get("/api/tickets", headers={**_bearer(k["key"]), "X-Forwarded-For": "198.51.100.7"})
     assert bad.status_code == 403
     with _db.SessionLocal() as db:
-        assert db.get(ApiKey, k["id"]).last_used_ip == "10.10.0.21"
+        assert db.get(ApiKey, k["id"]).last_used_ip == "192.0.2.21"
 
 
 def test_rate_limit_per_key(client, admin_headers, monkeypatch):
