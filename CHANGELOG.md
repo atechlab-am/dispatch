@@ -1,5 +1,45 @@
 # Changelog
 
+## [1.77.3] — 2026-12-31
+
+Fixes only, no database changes.
+
+### Security — please update if you use API keys
+
+- **An API key with "write" access could change user accounts**, including making its owner an admin, by adding a coded
+  line break to the web address. Such addresses are now refused. If you have used API keys, search your web server logs
+  for `%0A` in addresses under `/api/`.
+- Guessing client portal addresses had no limit: each new guess started a fresh count.
+- Installs without Docker did not send the browser protection headers that Docker installs send. New installs do now.
+  For an existing one, copy the `add_header` lines from `scripts/linux/install-bare-metal.sh` (or the Windows script)
+  into its nginx settings.
+- Some custom print templates were opened without the protection against scripts.
+
+### Fixed — wrong or lost data
+
+- Times were saved wrong when the database ran in a local time zone instead of UTC. Docker installs use UTC and are not
+  affected. Times that were already saved wrong are not corrected.
+- Converting a lead twice at the same moment created duplicate clients.
+- A payment, cancellation, approval or rejection recorded while the invoice or quote was being emailed was overwritten.
+- Hours on emailed tickets without a technician were missing from the technician report.
+- Moving an appointment set its length back to one hour.
+- Converting a lead threw away unsaved edits. It now asks you to save first.
+- Saving a draft quote could remove its link to a ticket.
+
+### Fixed — other
+
+- Ticket templates did not fill in the description, internal notes and travel fee.
+- The ticket list could be out of date when opened, or keep an old technician filter after a click on the dashboard.
+- "Stop Timer" seemed to do nothing when someone else had already stopped the timer.
+- Repeating tickets did not notify their technician.
+- Emails between 1 and 2 MB never became tickets, because the portal's web server refused them. An existing install without Docker
+  needs the `client_max_body_size` line from the install script.
+- A recurring invoice could not be saved for a client without an email address. One is now needed only for automatic sending.
+- Prices like "inf" in a materials import could crash it. That row is now reported as an error.
+- Backups failed when `DATABASE_URL` contained a password with coded special characters.
+- `upgrade-postgres.sh` could stop without a message, or start restoring before the new database was ready.
+- A refused quote status change showed an internal code name.
+
 ## [1.77.2] — 2026-12-30
 
 No database changes.
