@@ -3,6 +3,7 @@
 Only exact matches count (ignoring capitals, spaces, "Inc"/"Ltd" and the way a phone number is written): a warning
 that is often wrong gets ignored. The check while typing a new lead (leads.check_duplicates) also finds similar names.
 """
+import hashlib
 import re
 from collections import defaultdict
 
@@ -59,6 +60,12 @@ def _group(entries: list[tuple[dict, set[tuple[str, str]]]]) -> list[dict]:
     ]
 
 
+def group_key(group: dict) -> str:
+    """Names these records and what they share, so a hidden warning comes back when another record or match joins it."""
+    parts = sorted(f"{r['type']}:{r['id']}" for r in group["records"]) + group["matched_on"]
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()
+
+
 def find_duplicates(db: Session, include_materials: bool) -> list[dict]:
     groups: list[dict] = []
 
@@ -102,4 +109,6 @@ def find_duplicates(db: Session, include_materials: bool) -> list[dict]:
              {("name", f"{_normalize_email(m.category)}\n{_normalize_email(m.name)}")})
             for m in db.query(Material.id, Material.name, Material.category).order_by(Material.id)
         ])
+    for group in groups:
+        group["key"] = group_key(group)
     return groups

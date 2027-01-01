@@ -975,3 +975,11 @@ class ApiKey(Base):
     revoked_at = Column(DateTime, nullable=True)
 
     user = relationship("User")
+
+
+class HiddenDuplicate(Base):
+    """A duplicate warning on the dashboard that an admin marked as "Not a duplicate"."""
+    __tablename__ = "hidden_duplicates"
+
+    key = Column(String(64), primary_key=True)  # duplicates.group_key
+    hidden_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))

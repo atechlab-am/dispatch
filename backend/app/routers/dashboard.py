@@ -1,16 +1,17 @@
 from datetime import datetime, timezone, timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Optional
 
 from ..database import get_db
-from ..models.models import Ticket, TicketStatus, User, Quote, QuoteStatus, ACTIVE_TICKET_STATUSES, Lead, LeadStage, UserRole
+from ..models.models import Ticket, TicketStatus, User, Quote, QuoteStatus, ACTIVE_TICKET_STATUSES, Lead, LeadStage, UserRole, HiddenDuplicate
 from ..schemas import TicketListItem
 from ..routers.leads import LeadOut
-from ..security import get_current_user
+from ..security import get_current_user, require_admin
 from ..duplicates import find_duplicates
 from .. import config
 
@@ -44,6 +45,8 @@ class DuplicateRecord(BaseModel):
 
 
 class DuplicateGroup(BaseModel):
+    key: str
+    hidden: bool = False  # marked "Not a duplicate"; only admins get these
     matched_on: list[str]  # name | email | phone | website
     records: list[DuplicateRecord]
 
@@ -168,6 +171,11 @@ def get_dashboard(
         due_leads = db.query(Lead).filter(Lead.follow_up_scheduled.is_(True), Lead.follow_up_date.isnot(None)).all()
         leads_follow_up = sorted(due_leads, key=lambda l: (l.follow_up_date >= today, l.follow_up_date))[:10]
 
+    # Only admins can change the materials list, and hide or bring back a warning
+    is_admin = current_user.role == UserRole.admin
+    hidden_keys = {key for (key,) in db.query(HiddenDuplicate.key)}
+    duplicates = [{**g, "hidden": g["key"] in hidden_keys} for g in find_duplicates(db, include_materials=is_admin)]
+
     return DashboardOut(
         stats=stats,
         funnel=funnel,
@@ -181,6 +189,23 @@ def get_dashboard(
         lead_stats=lead_stats,
         lead_pipeline=lead_pipeline,
         leads_follow_up=leads_follow_up,
-        # Only admins can change the materials list
-        duplicates=find_duplicates(db, include_materials=current_user.role == UserRole.admin),
+        duplicates=[g for g in duplicates if is_admin or not g["hidden"]],
     )
+
+
+@router.put("/duplicates/hidden/{key}", status_code=204)
+def hide_duplicate(key: str, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    """Mark a duplicate warning as "Not a duplicate", for everyone."""
+    if all(g["key"] != key for g in find_duplicates(db, include_materials=True)):
+        raise HTTPException(status_code=404, detail="This warning has changed. Refresh the dashboard.")
+    try:
+        db.merge(HiddenDuplicate(key=key))
+        db.commit()
+    except IntegrityError:   # hidden by someone else at the same moment
+        db.rollback()
+
+
+@router.delete("/duplicates/hidden/{key}", status_code=204)
+def show_duplicate_again(key: str, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    db.query(HiddenDuplicate).filter(HiddenDuplicate.key == key).delete()
+    db.commit()

@@ -5,9 +5,11 @@ import DashboardPage from "../DashboardPage.jsx";
 
 vi.mock("../api/dashboard.js", () => ({
   getDashboard: vi.fn(),
+  hideDuplicate: vi.fn(() => Promise.resolve()),
+  showDuplicateAgain: vi.fn(() => Promise.resolve()),
 }));
 
-import { getDashboard } from "../api/dashboard.js";
+import { getDashboard, hideDuplicate, showDuplicateAgain } from "../api/dashboard.js";
 
 const BASE_DATA = {
   stats: [
@@ -243,7 +245,7 @@ test("SLA Breached click-through filters by the server's breached IDs", async ()
 test("warns about possible duplicates and opens the record", async () => {
   getDashboard.mockResolvedValue({
     ...BASE_DATA,
-    duplicates: [{ matched_on: ["name", "phone"], records: [
+    duplicates: [{ key: "k1", hidden: false, matched_on: ["name", "phone"], records: [
       { type: "client", id: 7, name: "Cafe Nord", detail: "" }, { type: "lead", id: 3, name: "Cafe & Nord", detail: "" },
     ] }],
   });
@@ -269,4 +271,32 @@ test("shows no duplicates warning when there are none", async () => {
   render(<MemoryRouter><DashboardPage user={user} showToast={() => {}} features={{}} /></MemoryRouter>);
   expect(await screen.findByText("Active")).toBeInTheDocument();
   expect(screen.queryByText(/Possible duplicates/)).not.toBeInTheDocument();
+});
+
+test("an admin can hide a duplicate warning and bring it back", async () => {
+  const group = { key: "k1", matched_on: ["phone"], records: [
+    { type: "lead", id: 1, name: "Nord A", detail: "" }, { type: "lead", id: 2, name: "Nord B", detail: "" },
+  ] };
+  getDashboard.mockResolvedValueOnce({ ...BASE_DATA, duplicates: [{ ...group, hidden: false }] })
+    .mockResolvedValueOnce({ ...BASE_DATA, duplicates: [{ ...group, hidden: true }] })
+    .mockResolvedValue({ ...BASE_DATA, duplicates: [{ ...group, hidden: false }] });
+  render(<MemoryRouter><DashboardPage user={{ ...user, role: "admin" }} showToast={() => {}} features={{}} /></MemoryRouter>);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Not a duplicate" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Hidden duplicate warnings (1)" }));
+  expect(hideDuplicate).toHaveBeenCalledWith("k1");
+  expect(screen.queryByText(/Possible duplicates/)).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Show again" }));
+  expect(await screen.findByText("⚠ Possible duplicates (1)")).toBeInTheDocument();
+  expect(showDuplicateAgain).toHaveBeenCalledWith("k1");
+});
+
+test("a technician sees the duplicate warning without the hide button", async () => {
+  getDashboard.mockResolvedValue({ ...BASE_DATA, duplicates: [{ key: "k1", hidden: false, matched_on: ["name"], records: [
+    { type: "lead", id: 1, name: "Nord A", detail: "" }, { type: "lead", id: 2, name: "Nord A", detail: "" },
+  ] }] });
+  render(<MemoryRouter><DashboardPage user={{ ...user, role: "technician" }} showToast={() => {}} features={{}} /></MemoryRouter>);
+  expect(await screen.findByText("⚠ Possible duplicates (1)")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Not a duplicate" })).not.toBeInTheDocument();
 });

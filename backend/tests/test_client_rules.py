@@ -130,3 +130,29 @@ def test_leads_are_left_out_when_the_feature_is_off(client, admin_headers, monke
     assert len(_dups(client, admin_headers, "Hidden Twin")) == 1
     monkeypatch.setattr(config, "FEATURE_LEADS", False)
     assert _dups(client, admin_headers, "Hidden Twin") == []
+
+
+def test_duplicate_warning_can_be_hidden_by_admins(client, admin_headers, tech_headers):
+    def group(headers):
+        return next((g for g in client.get("/api/dashboard", headers=headers).json()["duplicates"]
+                     if any("Officemate" in r["name"] for r in g["records"])), None)
+
+    _lead(client, admin_headers, "Officemate One", phone="514-555-7010")
+    _lead(client, admin_headers, "Officemate Two", phone="514-555-7010")
+    url = f"/api/dashboard/duplicates/hidden/{group(admin_headers)['key']}"
+    assert client.put(url, headers=tech_headers).status_code == 403
+    assert group(tech_headers)["hidden"] is False
+
+    assert client.put(url, headers=admin_headers).status_code == 204
+    assert client.put(url, headers=admin_headers).status_code == 204   # twice is fine
+    assert group(admin_headers)["hidden"] is True
+    assert group(tech_headers) is None
+    assert client.delete(url, headers=tech_headers).status_code == 403
+
+    assert client.delete(url, headers=admin_headers).status_code == 204
+    assert group(admin_headers)["hidden"] is False
+
+    client.put(url, headers=admin_headers)
+    _lead(client, admin_headers, "Officemate Three", phone="514-555-7010")
+    assert group(tech_headers)["hidden"] is False   # a third record joined: the warning is back
+    assert client.put("/api/dashboard/duplicates/hidden/unknown", headers=admin_headers).status_code == 404

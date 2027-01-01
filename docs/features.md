@@ -114,6 +114,7 @@
 - Refreshes itself every 2 minutes while the tab is visible; shows a Retry button if loading fails
 - **Leads section** (shown when `FEATURE_LEADS` is enabled) — stat cards (Total, Active, Won, Lost), a pipeline-by-stage chart (New → Contacted → Qualified → Proposal → Won/Lost), and a "Leads to Follow Up" list (leads with Follow-up scheduled checked, overdue ones sorted first) — all clicking through to the Leads page
 - All cards and sections are clickable and navigate to a filtered ticket list
+- **Possible duplicates** — shown only when clients, leads or materials look like they were entered twice. An admin can mark a warning **Not a duplicate**, which hides it for everyone until another record or match joins it, and bring it back under "Hidden duplicate warnings"
 
 ### Reports (admin only)
 - Revenue by month and client

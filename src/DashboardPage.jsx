@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { getDashboard } from "./api/dashboard.js";
+import { getDashboard, hideDuplicate, showDuplicateAgain } from "./api/dashboard.js";
 
 const brand = {
   blue: "var(--dispatch-primary)", accent: "#F59E0B", bg: "var(--dispatch-bg)", surface: "var(--dispatch-surface)",
@@ -77,29 +77,49 @@ function GroupLabel({ children }) {
 const DUPLICATE_TYPE = { client: "Client", lead: "Lead", material: "Material" };
 const DUPLICATES_SHOWN = 5;
 
-function DuplicatesWarning({ groups, onOpen }) {
+const linkButton = { background: "none", border: "none", padding: "4px 0", fontSize: 12, color: brand.blue, cursor: "pointer", fontFamily: "inherit" };
+
+function DuplicatesWarning({ groups = [], isAdmin, onOpen, onHide, onShowAgain }) {
   const [showAll, setShowAll] = useState(false);
-  if (!groups?.length) return null;
-  const shown = showAll ? groups : groups.slice(0, DUPLICATES_SHOWN);
-  return (
-    <section aria-label="Possible duplicates" style={{ background: brand.surface, border: `1px solid ${brand.border}`, borderLeft: `4px solid ${brand.amber}`, borderRadius: "var(--dispatch-radius-md)", padding: "12px 16px", marginBottom: 24 }}>
-      <div style={{ fontWeight: 700, fontSize: 14, color: brand.text }}>⚠ Possible duplicates ({groups.length})</div>
-      <div style={{ fontSize: 12, color: brand.muted, marginBottom: 4 }}>These look like they were entered more than once. Open them to check, then change or delete the extra one.</div>
-      {shown.map(g => (
-        <div key={g.records.map(r => `${r.type}${r.id}`).join()} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 14px", padding: "8px 0", borderTop: `1px solid ${brand.border}` }}>
-          <span style={{ fontSize: 12, color: brand.muted }}>Same {g.matched_on.join(", ")}:</span>
-          {g.records.map(r => (
-            <button key={`${r.type}${r.id}`} onClick={() => onOpen(r)} style={{ background: "none", border: "none", padding: "4px 0", fontSize: 13, color: brand.text, textAlign: "left", cursor: "pointer", fontFamily: "inherit", overflowWrap: "anywhere" }}>
-              {DUPLICATE_TYPE[r.type]} <span style={{ color: brand.blue, fontWeight: 600, textDecoration: "underline" }}>{r.name}</span>{r.detail ? ` (${r.detail})` : ""}
-            </button>
-          ))}
-        </div>
+  const [showHidden, setShowHidden] = useState(false);
+  const open   = groups.filter(g => !g.hidden);
+  const hidden = groups.filter(g => g.hidden);
+  if (!groups.length) return null;
+
+  const row = g => (
+    <div key={g.key} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 14px", padding: "8px 0", borderTop: `1px solid ${brand.border}` }}>
+      <span style={{ fontSize: 12, color: brand.muted }}>Same {g.matched_on.join(", ")}:</span>
+      {g.records.map(r => (
+        <button key={`${r.type}${r.id}`} onClick={() => onOpen(r)} style={{ ...linkButton, fontSize: 13, color: brand.text, textAlign: "left", overflowWrap: "anywhere" }}>
+          {DUPLICATE_TYPE[r.type]} <span style={{ color: brand.blue, fontWeight: 600, textDecoration: "underline" }}>{r.name}</span>{r.detail ? ` (${r.detail})` : ""}
+        </button>
       ))}
-      {groups.length > DUPLICATES_SHOWN && (
-        <button onClick={() => setShowAll(!showAll)} style={{ background: "none", border: "none", padding: "4px 0", fontSize: 12, color: brand.blue, cursor: "pointer", fontFamily: "inherit" }}>
-          {showAll ? "Show fewer" : `Show all ${groups.length}`}
+      {isAdmin && (
+        <button onClick={() => (g.hidden ? onShowAgain : onHide)(g)} style={{ marginLeft: "auto", background: brand.surface, border: `1px solid ${brand.border}`, borderRadius: "var(--dispatch-radius-md)", padding: "4px 10px", fontSize: 12, color: brand.text, cursor: "pointer", fontFamily: "inherit" }}>
+          {g.hidden ? "Show again" : "Not a duplicate"}
         </button>
       )}
+    </div>
+  );
+  const hiddenList = hidden.length > 0 && (
+    <>
+      <button onClick={() => setShowHidden(!showHidden)} aria-expanded={showHidden} style={{ ...linkButton, color: brand.muted }}>
+        {showHidden ? "Close hidden warnings" : `Hidden duplicate warnings (${hidden.length})`}
+      </button>
+      {showHidden && hidden.map(row)}
+    </>
+  );
+  if (!open.length) return <div style={{ marginBottom: 16 }}>{hiddenList}</div>;
+
+  return (
+    <section aria-label="Possible duplicates" style={{ background: brand.surface, border: `1px solid ${brand.border}`, borderLeft: `4px solid ${brand.amber}`, borderRadius: "var(--dispatch-radius-md)", padding: "12px 16px", marginBottom: 24 }}>
+      <div style={{ fontWeight: 700, fontSize: 14, color: brand.text }}>⚠ Possible duplicates ({open.length})</div>
+      <div style={{ fontSize: 12, color: brand.muted, marginBottom: 4 }}>These look like they were entered more than once. Open them to check, then change or delete the extra one.</div>
+      {(showAll ? open : open.slice(0, DUPLICATES_SHOWN)).map(row)}
+      {open.length > DUPLICATES_SHOWN && (
+        <div><button onClick={() => setShowAll(!showAll)} style={linkButton}>{showAll ? "Show fewer" : `Show all ${open.length}`}</button></div>
+      )}
+      {hiddenList}
     </section>
   );
 }
@@ -312,6 +332,10 @@ export default function DashboardPage({ user, onSelectTicket, onNavigate, showTo
 
   useEffect(() => { load(); }, [load]);
 
+  const changeDuplicate = (request, group) => request(group.key)
+    .catch(err => showToast(err.response?.data?.detail || "Failed to save.", "err"))
+    .finally(() => load(true));
+
   // Re-render SLA countdowns every 60s; refetch the data every 2 min while the tab is visible.
   useEffect(() => {
     const countdown = setInterval(() => setTick(t => t + 1), 60000);
@@ -383,7 +407,8 @@ export default function DashboardPage({ user, onSelectTicket, onNavigate, showTo
         </button>
       </div>
 
-      <DuplicatesWarning groups={data.duplicates} onOpen={r => navigate(
+      <DuplicatesWarning groups={data.duplicates} isAdmin={user?.role === "admin"}
+        onHide={g => changeDuplicate(hideDuplicate, g)} onShowAgain={g => changeDuplicate(showDuplicateAgain, g)} onOpen={r => navigate(
         r.type === "client" ? `/clients/${r.id}`
           : r.type === "lead" ? `/leads?search=${encodeURIComponent(r.name)}`
           : "/settings?tab=materials"

@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.79.0] — 2027-01-01
+
+Migration 0059 adds the table `hidden_duplicates`. Existing data is not changed.
+
+### Added
+
+- **"Not a duplicate" button** on the dashboard's duplicate warnings, for admins. It hides that warning for everyone.
+  The warning comes back by itself when another record or another match joins it, and an admin can bring it back under
+  "Hidden duplicate warnings".
+
 ## [1.78.0] — 2027-01-01
 
 No database changes.
