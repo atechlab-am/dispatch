@@ -74,6 +74,36 @@ function GroupLabel({ children }) {
   );
 }
 
+const DUPLICATE_TYPE = { client: "Client", lead: "Lead", material: "Material" };
+const DUPLICATES_SHOWN = 5;
+
+function DuplicatesWarning({ groups, onOpen }) {
+  const [showAll, setShowAll] = useState(false);
+  if (!groups?.length) return null;
+  const shown = showAll ? groups : groups.slice(0, DUPLICATES_SHOWN);
+  return (
+    <section aria-label="Possible duplicates" style={{ background: brand.surface, border: `1px solid ${brand.border}`, borderLeft: `4px solid ${brand.amber}`, borderRadius: "var(--dispatch-radius-md)", padding: "12px 16px", marginBottom: 24 }}>
+      <div style={{ fontWeight: 700, fontSize: 14, color: brand.text }}>⚠ Possible duplicates ({groups.length})</div>
+      <div style={{ fontSize: 12, color: brand.muted, marginBottom: 4 }}>These look like they were entered more than once. Open them to check, then change or delete the extra one.</div>
+      {shown.map(g => (
+        <div key={g.records.map(r => `${r.type}${r.id}`).join()} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 14px", padding: "8px 0", borderTop: `1px solid ${brand.border}` }}>
+          <span style={{ fontSize: 12, color: brand.muted }}>Same {g.matched_on.join(", ")}:</span>
+          {g.records.map(r => (
+            <button key={`${r.type}${r.id}`} onClick={() => onOpen(r)} style={{ background: "none", border: "none", padding: "4px 0", fontSize: 13, color: brand.text, textAlign: "left", cursor: "pointer", fontFamily: "inherit", overflowWrap: "anywhere" }}>
+              {DUPLICATE_TYPE[r.type]} <span style={{ color: brand.blue, fontWeight: 600, textDecoration: "underline" }}>{r.name}</span>{r.detail ? ` (${r.detail})` : ""}
+            </button>
+          ))}
+        </div>
+      ))}
+      {groups.length > DUPLICATES_SHOWN && (
+        <button onClick={() => setShowAll(!showAll)} style={{ background: "none", border: "none", padding: "4px 0", fontSize: 12, color: brand.blue, cursor: "pointer", fontFamily: "inherit" }}>
+          {showAll ? "Show fewer" : `Show all ${groups.length}`}
+        </button>
+      )}
+    </section>
+  );
+}
+
 function TicketRow({ ticket, onSelect }) {
   const sla = slaCountdown(ticket.sla_resolution_due, ticket.created_at, ticket.sla_paused_at);
   const pc  = PRIORITY_COLOR[ticket.priority] || brand.muted;
@@ -352,6 +382,12 @@ export default function DashboardPage({ user, onSelectTicket, onNavigate, showTo
           Refresh
         </button>
       </div>
+
+      <DuplicatesWarning groups={data.duplicates} onOpen={r => navigate(
+        r.type === "client" ? `/clients/${r.id}`
+          : r.type === "lead" ? `/leads?search=${encodeURIComponent(r.name)}`
+          : "/settings?tab=materials"
+      )} />
 
       {/* Headline counts */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 12, marginBottom: 24 }}>

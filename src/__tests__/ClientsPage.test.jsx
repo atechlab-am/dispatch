@@ -168,7 +168,7 @@ test("deleting a business from its detail page navigates back to the list", asyn
   listClients.mockResolvedValue([]);
   deleteClient.mockResolvedValue();
   window.confirm = vi.fn(() => true);
-  renderWithDetailRoute({ initialPath: "/clients/1", detailProps: { showToast: () => {}, features: { sla_tiers: true } } });
+  renderWithDetailRoute({ initialPath: "/clients/1", detailProps: { showToast: () => {}, features: { sla_tiers: true }, isAdmin: true } });
 
   await screen.findByText("Save Business");
   fireEvent.click(screen.getByText("Delete"));
@@ -222,4 +222,16 @@ test("a business that can't be created says why", async () => {
   fireEvent.click(screen.getByText("Create Business"));
 
   await waitFor(() => expect(showToast).toHaveBeenCalledWith("Slug 'acme' is already in use by another client", "err"));
+});
+
+test("only admins see Delete on a client", async () => {
+  getClient.mockResolvedValue(BUSINESS_PRIMARY);
+  listClients.mockResolvedValue([BUSINESS_PRIMARY, { ...BUSINESS_PRIMARY, id: 9, name: "Ann Contact" }]);
+  const { unmount } = renderWithDetailRoute({ initialPath: "/clients/1", detailProps: { showToast: () => {}, features: {}, isAdmin: false } });
+  await screen.findByText("Ann Contact");
+  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  unmount();
+  renderWithDetailRoute({ initialPath: "/clients/1", detailProps: { showToast: () => {}, features: {}, isAdmin: true } });
+  await screen.findByText("Ann Contact");
+  expect(screen.getAllByRole("button", { name: "Delete" })).toHaveLength(2);
 });

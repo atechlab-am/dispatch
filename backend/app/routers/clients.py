@@ -1,13 +1,15 @@
+import zlib
 from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr, Field, field_validator
+from sqlalchemy import and_, func, or_, text
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models.models import Client, ClientType, ClientSlaTier, Invoice, InvoicePayment, RecurringTicket, Ticket, TicketStatus
-from ..security import get_current_user
+from ..security import get_current_user, require_admin
 from .. import config
 from .invoices import issued
 
@@ -17,6 +19,28 @@ router = APIRouter(prefix="/clients", tags=["clients"])
 import re as _re
 
 _SLUG_RE = _re.compile(r'^[a-z0-9]+(?:-[a-z0-9]+)*$')
+
+
+_COMPANY_LOCK_KEY = zlib.crc32(b"dispatch-company-name")
+
+
+def refuse_taken_company(db: Session, name: str, client_id: int | None = None, company: str = "") -> None:
+    """409 when another company already has this name (capitals and outer spaces don't count). Contacts are grouped
+    by company name, so two companies with one name would see each other's tickets and invoices in the portal.
+    client_id and company: the record being renamed and its present company, which don't count as taken."""
+    if db.get_bind().dialect.name == "postgresql":   # held until commit: two requests can't both take the name
+        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _COMPANY_LOCK_KEY})
+    same = lambda column: func.lower(func.trim(column)) == func.lower(name.strip())
+    taken = db.query(Client.id).filter(or_(
+        same(Client.company),
+        and_(Client.company == "", Client.client_type == ClientType.business, same(Client.name)),   # older records
+    ))
+    if client_id is not None:
+        taken = taken.filter(Client.id != client_id)
+    if company:
+        taken = taken.filter(Client.company != company)
+    if taken.first():
+        raise HTTPException(status_code=409, detail=f"The name '{name.strip()}' is already taken by another company. Choose a different name.")
 
 
 class ClientIn(BaseModel):
@@ -96,6 +120,10 @@ def create_client(
         existing = db.query(Client).filter(Client.slug == body.slug).first()
         if existing:
             raise HTTPException(status_code=409, detail=f"Slug '{body.slug}' is already in use by another client")
+
+    # A business record named after its company is a new company; with another name it is a contact joining one.
+    if ct == ClientType.business and body.name.strip() and body.name.strip().lower() == (body.company.strip() or body.name.strip()).lower():
+        refuse_taken_company(db, body.name)
 
     client = Client(
         name=body.name, email=body.email, phone=body.phone,
@@ -191,10 +219,9 @@ def update_client(
         if existing:
             raise HTTPException(status_code=409, detail=f"Slug '{body.slug}' is already in use by another client")
 
+    if body.rename_company and body.company and body.company != client.company:
+        refuse_taken_company(db, body.company, client.id, client.company)
     if body.rename_company and client.company and body.company and body.company != client.company:
-        # Two companies under one name would see each other's tickets and invoices in the portal.
-        if db.query(Client.id).filter(Client.company == body.company).first():
-            raise HTTPException(status_code=409, detail=f"There is already a company named '{body.company}'")
         old_company = client.company
         for contact in db.query(Client).filter(Client.company == old_company, Client.id != client_id):
             if contact.name == old_company:
@@ -219,7 +246,7 @@ def update_client(
 def delete_client(
     client_id: int,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(require_admin),
 ):
     client = db.query(Client).filter(Client.id == client_id).first()
     if not client:

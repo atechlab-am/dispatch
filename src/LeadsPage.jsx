@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   listLeads, deleteLead, bulkUpdateLeads, bulkDeleteLeads,
   importLeadsCsv, downloadLeadsCsv, downloadLeadsSampleCsv,
@@ -118,14 +119,15 @@ function isOverdue(d) {
 export default function LeadsPage({ showToast, isAdmin = false }) {
   const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState("active"); // active | lost | all
+  const [linkedSearch] = useState(useSearchParams()[0].get("search") || ""); // /leads?search=… (dashboard links)
+  const [tab, setTab] = useState(linkedSearch ? "all" : "active"); // active | lost | all
   const [sortKey, setSortKey] = useState(null);
   const [sortDir, setSortDir] = useState("asc");
   const [selected, setSelected] = useState(new Set());
   const [modalLead, setModalLead] = useState(undefined); // undefined = closed, null = new, obj = edit
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
-  const [filters, setFilters] = useState(NO_FILTERS);
+  const [filters, setFilters] = useState({ ...NO_FILTERS, search: linkedSearch });
   const [colWidths, setColWidths] = useState(() => Object.fromEntries(COLUMNS.map(c => [c.key, c.width])));
   const resizing = useRef(null); // { key, startX, startWidth }
 

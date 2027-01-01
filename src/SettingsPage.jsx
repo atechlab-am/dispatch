@@ -1450,10 +1450,13 @@ function ApiKeysTab({ isAdmin, showToast }) {
 
 export default function SettingsPage({ user, showToast, features }) {
   const isAdmin = user?.role === "admin";
-  const [tab, setTab] = useState(isAdmin ? "users" : "password");
   const showCanned = isAdmin && features?.canned_responses !== false;
   const show2fa = features?.two_factor_auth !== false;
   const showMaterials = isAdmin && features?.materials !== false;
+  // /settings?tab=materials: the duplicates warning on the dashboard links there
+  const [tab, setTab] = useState(() =>
+    showMaterials && new URLSearchParams(window.location.search).get("tab") === "materials" ? "materials"
+      : isAdmin ? "users" : "password");
   const showBackup = isAdmin && features?.backups !== false;
   // Off by default on the server (FEATURE_API_KEYS), so only show it when explicitly enabled.
   const showApiKeys = features?.api_keys === true;

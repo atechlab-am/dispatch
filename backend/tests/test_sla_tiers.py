@@ -1,6 +1,7 @@
 """Tests for per-client SLA tiers (gold/silver/bronze override of the global
 per-priority SLA table)."""
 from datetime import datetime, timezone
+from itertools import count
 
 from app import config
 
@@ -8,6 +9,8 @@ CLIENT_BASE = {
     "name": "Tier Corp", "email": "tier@example.com", "phone": "",
     "address": "", "client_type": "business", "company": "Tier Corp", "notes": "",
 }
+
+_numbers = count(1)
 
 TICKET_BASE = {
     "status": "Open", "priority": "Medium", "client_type": "business",
@@ -19,7 +22,8 @@ TICKET_BASE = {
 
 
 def _create_client(client, admin_headers, tier=None):
-    body = {**CLIENT_BASE}
+    name = f"Tier Corp {next(_numbers)}"   # a company name can be used once
+    body = {**CLIENT_BASE, "name": name, "company": name}
     if tier is not None:
         body["sla_tier"] = tier
     r = client.post("/api/clients", json=body, headers=admin_headers)

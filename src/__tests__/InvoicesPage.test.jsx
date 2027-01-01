@@ -383,3 +383,17 @@ test("a draft-only recurring invoice can be saved for a client without an email;
   fireEvent.click(screen.getByText("Save"));
   await waitFor(() => expect(createRecurringInvoice).toHaveBeenCalledTimes(1));
 });
+
+test("only admins can choose Void for an invoice", async () => {
+  const show = (isAdmin) => render(
+    <MemoryRouter initialEntries={["/invoices/INV-2026-00042"]}>
+      <Routes><Route path="/invoices/:invoiceId" element={<InvoiceEditorRoute showToast={noop} isAdmin={isAdmin} />} /></Routes>
+    </MemoryRouter>
+  );
+  const { unmount } = show(false);
+  await screen.findByRole("option", { name: "Sent" });
+  expect(screen.queryByRole("option", { name: "Void" })).toBeNull();
+  unmount();
+  show(true);
+  expect(await screen.findByRole("option", { name: "Void" })).toBeInTheDocument();
+});

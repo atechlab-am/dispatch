@@ -1,3 +1,4 @@
+from itertools import count
 import pytest
 
 from app import config
@@ -325,8 +326,12 @@ def test_client_statement_not_found(client, admin_headers):
 
 
 # ─── Ticket linking & billing-status sync tests ───────────────────────────────
+_numbers = count(1)
 
-def _make_ticket_with_client(client, admin_headers, name="Link Co", company="Link Co"):
+
+def _make_ticket_with_client(client, admin_headers, name=None, company=None):
+    name = name or f"Link Co {next(_numbers)}"   # a company name can be used once
+    company = company or name
     r = client.post("/api/clients", json={"name": name, "email": "link@example.com",
         "phone": "", "address": "", "client_type": "business", "company": company, "notes": ""}, headers=admin_headers)
     cid = r.json()["id"]

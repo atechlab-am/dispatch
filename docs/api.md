@@ -104,7 +104,9 @@ user). Most HTTP clients, code generators and AI tools can read it directly.
 - `GET /api/users/names` gives the id, name and active state of all staff to every role. `GET /api/users` (with
   email addresses and roles) is for admins.
 - `PUT /api/clients/{id}` with a different `company` moves only that person. Add `"rename_company": true` to rename
-  the company for all its contacts.
+  the company for all its contacts. A new company, a rename or a converted lead whose name another company already
+  has is refused with `409`.
+- Deleting a client and setting an invoice to `Void` are for admins.
 - Amounts are rounded to 2 decimals on the way in; `NaN` and infinity are refused.
 
 ### Errors

@@ -1,5 +1,5 @@
 import { render, screen, fireEvent } from "@testing-library/react";
-import { MemoryRouter, Routes, Route } from "react-router-dom";
+import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 import { vi } from "vitest";
 import DashboardPage from "../DashboardPage.jsx";
 
@@ -238,4 +238,35 @@ test("SLA Breached click-through filters by the server's breached IDs", async ()
   const { quick } = onNavigate.mock.calls[0][0];
   expect(quick.fn({ id: "T-1" })).toBe(true);
   expect(quick.fn({ id: "T-2" })).toBe(false);
+});
+
+test("warns about possible duplicates and opens the record", async () => {
+  getDashboard.mockResolvedValue({
+    ...BASE_DATA,
+    duplicates: [{ matched_on: ["name", "phone"], records: [
+      { type: "client", id: 7, name: "Cafe Nord", detail: "" }, { type: "lead", id: 3, name: "Cafe & Nord", detail: "" },
+    ] }],
+  });
+  const Where = () => { const l = useLocation(); return <div>at {l.pathname}{l.search}</div>; };
+  render(
+    <MemoryRouter initialEntries={["/"]}>
+      <Routes>
+        <Route path="/" element={<DashboardPage user={user} showToast={() => {}} features={{}} />} />
+        <Route path="*" element={<Where />} />
+      </Routes>
+    </MemoryRouter>
+  );
+
+  expect(await screen.findByText(/Possible duplicates \(1\)/)).toBeInTheDocument();
+  expect(screen.getByText("Same name, phone:")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Client Cafe Nord" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Lead Cafe & Nord" }));
+  expect(screen.getByText("at /leads?search=Cafe%20%26%20Nord")).toBeInTheDocument();
+});
+
+test("shows no duplicates warning when there are none", async () => {
+  getDashboard.mockResolvedValue({ ...BASE_DATA, duplicates: [] });
+  render(<MemoryRouter><DashboardPage user={user} showToast={() => {}} features={{}} /></MemoryRouter>);
+  expect(await screen.findByText("Active")).toBeInTheDocument();
+  expect(screen.queryByText(/Possible duplicates/)).not.toBeInTheDocument();
 });

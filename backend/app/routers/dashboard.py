@@ -7,10 +7,11 @@ from sqlalchemy.orm import Session
 from typing import Optional
 
 from ..database import get_db
-from ..models.models import Ticket, TicketStatus, User, Quote, QuoteStatus, ACTIVE_TICKET_STATUSES, Lead, LeadStage
+from ..models.models import Ticket, TicketStatus, User, Quote, QuoteStatus, ACTIVE_TICKET_STATUSES, Lead, LeadStage, UserRole
 from ..schemas import TicketListItem
 from ..routers.leads import LeadOut
 from ..security import get_current_user
+from ..duplicates import find_duplicates
 from .. import config
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -35,6 +36,18 @@ class PipelineStage(BaseModel):
     count: int
 
 
+class DuplicateRecord(BaseModel):
+    type: str  # client | lead | material
+    id: int
+    name: str
+    detail: str = ""  # the contact's company, or the material's category
+
+
+class DuplicateGroup(BaseModel):
+    matched_on: list[str]  # name | email | phone | website
+    records: list[DuplicateRecord]
+
+
 class DashboardOut(BaseModel):
     stats: list[StatCard]
     funnel: list[FunnelStage]  # Quote -> Ticket -> Invoice workflow stage counts
@@ -51,6 +64,7 @@ class DashboardOut(BaseModel):
     lead_stats: list[StatCard] = []
     lead_pipeline: list[PipelineStage] = []  # count per LeadStage, in pipeline order
     leads_follow_up: list[LeadOut] = []  # follow_up_scheduled leads, overdue first then soonest-due
+    duplicates: list[DuplicateGroup] = []  # records that look like they were entered twice
 
 
 @router.get("", response_model=DashboardOut)
@@ -167,4 +181,6 @@ def get_dashboard(
         lead_stats=lead_stats,
         lead_pipeline=lead_pipeline,
         leads_follow_up=leads_follow_up,
+        # Only admins can change the materials list
+        duplicates=find_duplicates(db, include_materials=current_user.role == UserRole.admin),
     )

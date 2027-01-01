@@ -13,7 +13,7 @@ from ..timeutil import office_today, UtcDatetime
 from ..billing import money as _money, ticket_lines
 from ..database import get_db
 from ..ids import next_id
-from ..models.models import Client, Invoice, InvoiceLine, InvoicePayment, InvoiceStatus, User, Ticket, TicketStatus, ACTIVE_INVOICE_STATUSES
+from ..models.models import Client, Invoice, InvoiceLine, InvoicePayment, InvoiceStatus, User, UserRole, Ticket, TicketStatus, ACTIVE_INVOICE_STATUSES
 from ..security import get_current_user, require_admin
 from .. import email as mail
 from ..audit import write_audit
@@ -460,6 +460,8 @@ def update_invoice(
     subtotal, tax_amount, total = _compute_totals(body.lines, body.tax_rate)
     _check_status_change(inv, body.status, _money(total))
     old_status = inv.status
+    if body.status == InvoiceStatus.void and old_status != InvoiceStatus.void and current_user.role != UserRole.admin:
+        raise HTTPException(status_code=403, detail="Only an admin can void an invoice")
     if old_status == InvoiceStatus.void and body.status != InvoiceStatus.void:
         # Voiding released its tickets; bringing it back must not bill one that was invoiced again since.
         rebilled = [f"{t.id} (now on {other})" for t in inv.linked_tickets if (other := _billed_on(db, t, exclude=inv.id))]

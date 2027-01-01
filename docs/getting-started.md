@@ -23,8 +23,8 @@ revisiting it afterward goes straight to the login page instead.
 A few things worth doing before the app is handed to your team:
 
 - **Settings → Users & Account** — create accounts for the rest of your team; decide who gets
-  `admin` vs. the default technician role (admins get Reports, Backups, and every Settings tab;
-  technicians don't).
+  `admin` vs. the default technician role (admins get Reports, Backups, and every Settings tab, and
+  can delete clients and void invoices; technicians don't).
 - **Settings → ✦ Appearance** — if you skipped branding during setup, or want to revisit it:
   logo, colors, sidebar style. This is shared/server-side, seen by everyone.
 - **Settings → Login Page** and **Settings → Client Portal** — separate, independent branding

@@ -375,7 +375,7 @@ function ContactEditForm({ c, onSaved, onCancel, showToast }) {
 
 // ─── Single contact row ───────────────────────────────────────────────────────
 
-function ContactRow({ c, onUpdated, onDeleted, onStatement, showToast }) {
+function ContactRow({ c, isAdmin, onUpdated, onDeleted, onStatement, showToast }) {
   const [editing, setEditing] = useState(false);
   const cell = { padding: "11px 14px", borderBottom: `1px solid ${brand.border}`, verticalAlign: "middle" };
 
@@ -405,7 +405,7 @@ function ContactRow({ c, onUpdated, onDeleted, onStatement, showToast }) {
         <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
           <Btn small variant="ghost" onClick={() => onStatement(c)}>Statement</Btn>
           <Btn small variant="secondary" onClick={() => setEditing(true)}>Edit</Btn>
-          <Btn small variant="danger" onClick={() => onDeleted(c.id, c.name)}>Delete</Btn>
+          {isAdmin && <Btn small variant="danger" onClick={() => onDeleted(c.id, c.name)}>Delete</Btn>}
         </div>
       </td>
     </tr>
@@ -592,7 +592,7 @@ export function ClientDetailPage({ showToast, features, isAdmin }) {
               Portal Access
             </Btn>
           )}
-          <Btn small variant="danger" onClick={handleDelete}>Delete</Btn>
+          {isAdmin && <Btn small variant="danger" onClick={handleDelete}>Delete</Btn>}
         </div>
       </div>
 
@@ -665,6 +665,7 @@ export function ClientDetailPage({ showToast, features, isAdmin }) {
                   <ContactRow
                     key={c.id}
                     c={c}
+                    isAdmin={isAdmin}
                     onUpdated={updated => setContacts(p => p.map(x => x.id === updated.id ? updated : x))}
                     onDeleted={async (id, name) => {
                       if (!window.confirm(`Delete "${name}"? This cannot be undone.`)) return;

@@ -1,4 +1,5 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { vi } from "vitest";
 import LeadsPage from "../LeadsPage.jsx";
 
@@ -37,7 +38,7 @@ import { listLeads, deleteLead, bulkDeleteLeads } from "../api/leads.js";
 
 test("renders leads in the Active tab by default, excluding Lost", async () => {
   listLeads.mockResolvedValue([LEAD_ONE, LEAD_LOST]);
-  render(<LeadsPage showToast={() => {}} />);
+  render(<MemoryRouter><LeadsPage showToast={() => {}} /></MemoryRouter>);
 
   expect(await screen.findByText("Acme Plumbing")).toBeInTheDocument();
   expect(screen.queryByText("Lost Co")).not.toBeInTheDocument();
@@ -45,7 +46,7 @@ test("renders leads in the Active tab by default, excluding Lost", async () => {
 
 test("switching to the Lost tab shows lost leads", async () => {
   listLeads.mockResolvedValue([LEAD_ONE, LEAD_LOST]);
-  render(<LeadsPage showToast={() => {}} />);
+  render(<MemoryRouter><LeadsPage showToast={() => {}} /></MemoryRouter>);
   await screen.findByText("Acme Plumbing");
 
   fireEvent.click(screen.getByText(/Lost \(1\)/));
@@ -55,7 +56,7 @@ test("switching to the Lost tab shows lost leads", async () => {
 
 test("the All tab shows every lead regardless of stage", async () => {
   listLeads.mockResolvedValue([LEAD_ONE, LEAD_LOST]);
-  render(<LeadsPage showToast={() => {}} />);
+  render(<MemoryRouter><LeadsPage showToast={() => {}} /></MemoryRouter>);
   await screen.findByText("Acme Plumbing");
 
   fireEvent.click(screen.getByText(/All \(2\)/));
@@ -67,7 +68,7 @@ test("deleting a lead calls the API and removes it from the table", async () => 
   listLeads.mockResolvedValue([LEAD_ONE]);
   deleteLead.mockResolvedValue();
   window.confirm = vi.fn(() => true);
-  render(<LeadsPage showToast={() => {}} />);
+  render(<MemoryRouter><LeadsPage showToast={() => {}} /></MemoryRouter>);
 
   await screen.findByText("Acme Plumbing");
   fireEvent.click(screen.getByText("Delete"));
@@ -80,7 +81,7 @@ test("bulk selection reveals a bulk-action toolbar and bulk delete works", async
   listLeads.mockResolvedValue([LEAD_ONE]);
   bulkDeleteLeads.mockResolvedValue({ updated: 1 });
   window.confirm = vi.fn(() => true);
-  render(<LeadsPage showToast={() => {}} />);
+  render(<MemoryRouter><LeadsPage showToast={() => {}} /></MemoryRouter>);
 
   await screen.findByText("Acme Plumbing");
   const checkboxes = screen.getAllByRole("checkbox");
@@ -94,7 +95,7 @@ test("bulk selection reveals a bulk-action toolbar and bulk delete works", async
 
 test("clicking + New Lead opens the create modal", async () => {
   listLeads.mockResolvedValue([]);
-  render(<LeadsPage showToast={() => {}} />);
+  render(<MemoryRouter><LeadsPage showToast={() => {}} /></MemoryRouter>);
   await waitFor(() => expect(listLeads).toHaveBeenCalled());
 
   fireEvent.click(screen.getByText("+ New Lead"));
@@ -103,7 +104,7 @@ test("clicking + New Lead opens the create modal", async () => {
 
 test("the table wrapper allows horizontal scrolling instead of squeezing columns to fit", async () => {
   listLeads.mockResolvedValue([LEAD_ONE]);
-  render(<LeadsPage showToast={() => {}} />);
+  render(<MemoryRouter><LeadsPage showToast={() => {}} /></MemoryRouter>);
   await screen.findByText("Acme Plumbing");
 
   const table = document.querySelector("table");
@@ -116,7 +117,7 @@ test("the table wrapper allows horizontal scrolling instead of squeezing columns
 
 test("dragging a column's resize handle changes its width", async () => {
   listLeads.mockResolvedValue([LEAD_ONE]);
-  render(<LeadsPage showToast={() => {}} />);
+  render(<MemoryRouter><LeadsPage showToast={() => {}} /></MemoryRouter>);
   await screen.findByText("Acme Plumbing");
 
   const businessNameHeader = screen.getByText("Business Name").closest("th");
@@ -133,7 +134,7 @@ test("dragging a column's resize handle changes its width", async () => {
 
 test("resize handle does not trigger a column sort", async () => {
   listLeads.mockResolvedValue([LEAD_ONE]);
-  render(<LeadsPage showToast={() => {}} />);
+  render(<MemoryRouter><LeadsPage showToast={() => {}} /></MemoryRouter>);
   await screen.findByText("Acme Plumbing");
 
   const businessNameHeader = screen.getByText("Business Name").closest("th");
@@ -148,12 +149,12 @@ test("resize handle does not trigger a column sort", async () => {
 
 test("Export CSV is shown to admins and hidden from technicians (backend export is admin-only)", async () => {
   listLeads.mockResolvedValue([LEAD_ONE]);
-  const { unmount } = render(<LeadsPage showToast={() => {}} isAdmin />);
+  const { unmount } = render(<MemoryRouter><LeadsPage showToast={() => {}} isAdmin /></MemoryRouter>);
   await screen.findByText("Acme Plumbing");
   expect(screen.getByText("↓ Export CSV")).toBeInTheDocument();
   unmount();
 
-  render(<LeadsPage showToast={() => {}} />);
+  render(<MemoryRouter><LeadsPage showToast={() => {}} /></MemoryRouter>);
   await screen.findByText("Acme Plumbing");
   expect(screen.queryByText("↓ Export CSV")).not.toBeInTheDocument();
   expect(screen.getByText("Import CSV")).toBeInTheDocument();
@@ -178,7 +179,7 @@ const FILTER_LEADS = [
 
 async function renderFilterable() {
   listLeads.mockResolvedValue(FILTER_LEADS);
-  render(<LeadsPage showToast={() => {}} />);
+  render(<MemoryRouter><LeadsPage showToast={() => {}} /></MemoryRouter>);
   await screen.findByText("Alpha Plumbing");
 }
 
@@ -259,4 +260,12 @@ test("a selection that a filter hides is dropped", async () => {
   expect(screen.getByText("1 selected")).toBeInTheDocument();
   pick("Priority", "low");                           // Alpha is hidden
   await waitFor(() => expect(screen.queryByText("1 selected")).not.toBeInTheDocument());
+});
+
+test("a dashboard link opens the list searched, including lost leads", async () => {
+  listLeads.mockResolvedValue([LEAD_ONE, LEAD_LOST]);
+  render(<MemoryRouter initialEntries={["/leads?search=Lost%20Co"]}><LeadsPage showToast={() => {}} /></MemoryRouter>);
+
+  expect(await screen.findByText("Lost Co")).toBeInTheDocument();
+  expect(screen.queryByText("Acme Plumbing")).not.toBeInTheDocument();
 });

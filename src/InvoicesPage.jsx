@@ -700,7 +700,7 @@ export function InvoiceEditor({ invoice, prefill, clients, onSave, onCancel, sho
                 <select style={inp} value={form.status} onChange={e => up("status", e.target.value)}>
                   {/* Paid is reached by recording payments that cover the total, so it's only listed when
                       the invoice already is Paid (the server rejects setting it by hand). */}
-                  {["Draft", "Sent", ...(form.status === "Paid" ? ["Paid"] : []), "Void"].map(s => <option key={s}>{s}</option>)}
+                  {["Draft", "Sent", ...(form.status === "Paid" ? ["Paid"] : []), ...(isAdmin || form.status === "Void" ? ["Void"] : [])].map(s => <option key={s}>{s}</option>)}
                 </select>
               </div>
               <div>

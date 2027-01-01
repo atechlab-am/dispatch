@@ -19,6 +19,7 @@ from ..models.models import (
 )
 from ..security import get_current_user, require_admin
 from .. import config
+from .clients import refuse_taken_company
 
 MAX_IMPORT_SIZE = 2 * 1024 * 1024  # 2 MB
 MAX_IMPORT_ROWS = 5000
@@ -697,6 +698,7 @@ def convert_lead_to_client(
     if lead.converted_client_id:
         raise HTTPException(status_code=400, detail="Lead was already converted to a Client")
 
+    refuse_taken_company(db, lead.business_name)
     client = Client(
         name=lead.business_name, email=lead.contact_email, phone=lead.contact_phone or lead.phone,
         address=lead.address, company=lead.business_name, notes=lead.notes,

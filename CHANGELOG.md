@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.78.0] — 2027-01-01
+
+No database changes.
+
+### Added
+
+- **The dashboard warns about possible duplicates**: clients, leads and materials that look like they were entered more
+  than once, with links to open them. It compares names, emails, phone numbers and lead websites, ignoring capitals,
+  spaces, "Inc"/"Ltd" and how a phone number is written. Contacts of one company are not duplicates, and two people may
+  share a name. The warning only shows when there is something to check, and nothing is changed by itself.
+
+### Changed
+
+- **A company name can only be used once.** Adding or renaming a company, or converting a lead, with a name that is
+  already taken now gives an error, and you choose a different name. Companies that already share a name keep it.
+- **Only admins can delete clients and void invoices.** Technicians no longer see those choices.
+
 ## [1.77.3] — 2026-12-31
 
 Fixes only, no database changes.
